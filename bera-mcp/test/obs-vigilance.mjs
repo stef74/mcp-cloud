@@ -1,0 +1,15 @@
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+const c = new Client({ name: "test", version: "0" });
+await c.connect(new StdioClientTransport({ command: "node", args: ["server.js"] }));
+console.log((await c.listTools()).tools.map((t) => t.name));
+const call = async (name, args) => { const r = await c.callTool({ name, arguments: args }); console.log(`\n===== ${name} ${JSON.stringify(args)}${r.isError ? " [ERREUR]" : ""}\n${r.content[0].text}`); };
+await call("meteo_stations", { nivose: true, departements: ["74", "73"] });
+await call("meteo_stations", { lat: 45.86, lon: 6.43, rayon_km: 15 });
+await call("meteo_observations", { stations: ["Aiguilles Rouges", "Couvercle", "Aiguille du Midi"], heures: 48 });
+await call("meteo_observations", {});
+await call("meteo_observations", { stations: ["74056405"], heures: 6, detail_horaire: true });
+await call("meteo_observations", { stations: ["Pas une station"] });
+await call("meteo_vigilance", { departements: ["74", "73", "05", "34"] });
+await call("bera_bulletin", { massif: "Aravis" }).catch((e) => console.log(e));
+await c.close();

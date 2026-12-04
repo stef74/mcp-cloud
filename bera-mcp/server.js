@@ -1,0 +1,166 @@
+#!/usr/bin/env node
+// MCP BERA : bulletins d'estimation du risque d'avalanche de Météo-France (API publique DPBRA).
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { z } from "zod";
+import { MASSIFS } from "./massifs.js";
+import { formatBRA, NIVEAUX } from "./bra.js";
+import { bulletin, resolveMassif } from "./api.js";
+import { choisirStations, series, dernierRelevé6m, resumeStation, texteResume, tableauHoraire } from "./obs.js";
+import { vigilance } from "./vigilance.js";
+
+const ok = (t) => ({ content: [{ type: "text", text: t }] });
+const ko = (e) => ({ content: [{ type: "text", text: `Erreur : ${e.message}` }], isError: true });
+
+const server = new McpServer({ name: "bera", version: "1.0.0" });
+
+server.registerTool(
+  "bera_liste_massifs",
+  {
+    title: "Liste des massifs BERA",
+    description: "Liste les massifs couverts par les BERA Météo-France avec leur identifiant, département et zone (alpes-nord, alpes-sud, pyrenees, corse).",
+    inputSchema: { zone: z.enum(["alpes-nord", "alpes-sud", "pyrenees", "corse"]).optional().describe("Filtrer par zone") },
+  },
+  async ({ zone }) => ok(MASSIFS.filter((m) => !zone || m.zone === zone).map((m) => `${m.id}\t${m.nom}\t(${m.dept}, ${m.zone})`).join("\n"))
+);
+
+server.registerTool(
+  "bera_bulletin",
+  {
+    title: "Bulletin d'avalanche d'un massif",
+    description:
+      "Récupère le BERA du jour d'un massif (Météo-France) : niveau de risque par altitude et son évolution, pentes critiques, départs spontanés et déclenchements, stabilité du manteau, qualité de la neige, enneigement, neige fraîche, météo (iso 0, limite pluie-neige, vent) et tendance.",
+    inputSchema: {
+      massif: z.union([z.string(), z.number()]).describe("Nom (ex. « Aravis », « Mont-Blanc », « Haute-Tarentaise ») ou identifiant numérique"),
+      format: z.enum(["texte", "json", "xml"]).default("texte").describe("texte lisible (défaut), json structuré ou xml brut"),
+    },
+  },
+  async ({ massif, format }) => {
+    try {
+      const { b, xml } = await bulletin(massif);
+      if (format === "xml") return ok(xml);
+      if (format === "json") return ok(JSON.stringify(b, null, 2));
+      return ok(formatBRA(b));
+    } catch (e) {
+      return ko(e);
+    }
+  }
+);
+
+server.registerTool(
+  "bera_comparer",
+  {
+    title: "Comparer le risque entre massifs",
+    description: "Tableau comparatif rapide du risque d'avalanche sur plusieurs massifs (par défaut tous ceux des Alpes du Nord) : risque maxi, risque par altitude, évolution, pentes critiques, neige fraîche récente.",
+    inputSchema: {
+      massifs: z.array(z.union([z.string(), z.number()])).optional().describe("Noms ou identifiants ; omis = selon la zone"),
+      zone: z.enum(["alpes-nord", "alpes-sud", "pyrenees", "corse"]).default("alpes-nord"),
+    },
+  },
+  async ({ massifs, zone }) => {
+    const cibles = massifs?.length ? massifs.map(resolveMassif) : MASSIFS.filter((m) => m.zone === zone);
+    const rows = await Promise.all(
+      cibles.map(async (m) => {
+        try {
+          const { b } = await bulletin(m.id);
+          const r = b.risque;
+          const alt = [r.niveau1 && `${r.loc1 || ""} ${r.niveau1}${r.evolution1 ? "→" + r.evolution1 : ""}`, r.niveau2 && `${r.loc2 || ""} ${r.niveau2}${r.evolution2 ? "→" + r.evolution2 : ""}`].filter(Boolean).join(" / ");
+          const today = new Date().toISOString().slice(0, 10);
+          const nf = b.neige_fraiche?.jours?.filter((j) => j.date > today).map((j) => j.maxi_cm ?? "?").join(" / ");
+          return `| ${m.nom} | ${NIVEAUX[r.maxi] || "?"} | ${alt.trim() || "-"} | ${b.orientations_critiques.join(" ") || "-"} | ${nf || "-"} | ${(b.resume || "").replace(/\s*\n\s*/g, " · ").slice(0, 160)} |`;
+        } catch (e) {
+          return e.pasDeBulletin ? `| ${m.nom} | pas de BERA | ${e.message.slice(0, 90)} | | | |` : `| ${m.nom} | erreur | ${e.message.slice(0, 80)} | | | |`;
+        }
+      })
+    );
+    return ok(["| Massif | Risque maxi | Par altitude | Pentes critiques | Neige fraîche prévue (cm, maxi/jour) | Résumé |", "|---|---|---|---|---|---|", ...rows].join("\n"));
+  }
+);
+
+// --- Observations des stations Météo-France ---
+const critereStations = {
+  stations: z.array(z.string()).optional().describe("Identifiants (8 chiffres) ou morceaux de nom, ex. « Aiguilles Rouges », « Couvercle », « Mont Arbois »"),
+  departements: z.array(z.string()).optional().describe("Départements, ex. [\"74\", \"73\"]"),
+  lat: z.number().optional().describe("Latitude d'un point (avec lon) : stations les plus proches"),
+  lon: z.number().optional(),
+  rayon_km: z.number().optional().describe("Rayon autour de lat/lon (défaut 20 km)"),
+  altitude_min: z.number().optional().describe("Altitude minimale de la station en mètres"),
+  nivose: z.boolean().optional().describe("Seulement les stations Nivôse (stations automatiques d'altitude du réseau nivologique)"),
+};
+
+server.registerTool(
+  "meteo_stations",
+  {
+    title: "Chercher des stations d'observation",
+    description:
+      "Cherche des stations d'observation Météo-France (dont Nivôse et stations des domaines skiables) par nom, département, distance d'un point ou altitude. Renvoie identifiant, nom, altitude et coordonnées.",
+    inputSchema: { ...critereStations, max: z.number().default(30) },
+  },
+  async (a) => {
+    try {
+      const { stations, total } = await choisirStations(a);
+      if (!stations.length) return ok("Aucune station ne correspond.");
+      return ok(
+        [`${total} station(s)${total > stations.length ? `, ${stations.length} affichées` : ""}`, "| Id | Nom | Alt. | Lat | Lon | Dist. |", "|---|---|---|---|---|---|",
+          ...stations.map((s) => `| ${s.id} | ${s.nom} | ${s.alt} m | ${s.lat} | ${s.lon} | ${s.dist != null ? Math.round(s.dist) + " km" : ""} |`)].join("\n")
+      );
+    } catch (e) {
+      return ko(e);
+    }
+  }
+);
+
+server.registerTool(
+  "meteo_observations",
+  {
+    title: "Observations des stations",
+    description:
+      "Mesures réelles des stations Météo-France (pas une prévision) : dernière observation (température, vent, rafales, humidité, hauteur de neige) et bilan sur les N dernières heures (T mini/maxi, rafale maxi, précipitations, évolution de la hauteur de neige, donc neige fraîche ou tassement). Historique horaire jusqu'à environ 5 jours. Sans critère, prend les stations de Haute-Savoie au-dessus de 1500 m.",
+    inputSchema: {
+      ...critereStations,
+      heures: z.number().min(1).max(120).default(24).describe("Fenêtre du bilan, en heures (1 à 120)"),
+      detail_horaire: z.boolean().default(false).describe("Ajoute le tableau heure par heure (limité à 3 stations)"),
+      max: z.number().default(12).describe("Nombre maximum de stations"),
+      format: z.enum(["texte", "json"]).default("texte"),
+    },
+  },
+  async (a) => {
+    try {
+      const crit = a.stations?.length || a.departements?.length || a.lat != null ? a : { ...a, departements: ["74"], altitude_min: a.altitude_min ?? 1500 };
+      const { stations, total } = await choisirStations({ ...crit, max: a.max });
+      if (!stations.length) return ok("Aucune station ne correspond. Utilise meteo_stations pour chercher.");
+      const parId = await series(stations);
+      const derniers = stations.length <= 8 ? await Promise.all(stations.map((s) => dernierRelevé6m(s.id).catch(() => null))) : [];
+      const res = stations.map((s, i) => resumeStation(s, parId.get(s.id) || [], derniers[i], a.heures));
+      if (a.format === "json") return ok(JSON.stringify(res, null, 2));
+      const parts = [
+        `Observations Météo-France (mesures, heure de Paris) — ${stations.length}${total > stations.length ? ` / ${total}` : ""} station(s), bilan sur ${a.heures} h`,
+        ...res.map(texteResume),
+      ];
+      if (a.detail_horaire) for (const s of stations.slice(0, 3)) parts.push("", tableauHoraire(s, parId.get(s.id) || [], a.heures));
+      return ok(parts.join("\n\n"));
+    } catch (e) {
+      return ko(e);
+    }
+  }
+);
+
+// --- Vigilance ---
+server.registerTool(
+  "meteo_vigilance",
+  {
+    title: "Vigilance météo",
+    description:
+      "Vigilance Météo-France en cours pour aujourd'hui et demain, par département : vent violent, pluie-inondation, orages, crues, neige-verglas, canicule, grand froid, avalanches, vagues-submersion, avec les créneaux horaires et le bulletin départemental quand il existe.",
+    inputSchema: { departements: z.array(z.string()).default(["74", "73"]).describe("Départements, ex. [\"74\", \"73\", \"38\"]") },
+  },
+  async ({ departements }) => {
+    try {
+      return ok(await vigilance(departements));
+    } catch (e) {
+      return ko(e);
+    }
+  }
+);
+
+await server.connect(new StdioServerTransport());
