@@ -4,15 +4,16 @@ Serveurs MCP montagne pour les sessions cloud de Claude Code (claude.ai/code) :
 
 | Serveur | Source | Clé |
 |---|---|---|
-| `bera` | `bera-mcp/` : BERA, observations des stations (Nivôse), vigilance Météo-France | `METEOFRANCE_APPLICATION_ID` |
+| `bera` | `bera-mcp/` : BERA, observations des stations (Nivôse), vigilance Météo-France, prévision `meteo_prevision` (Open-Meteo, secours MET Norway) | `METEOFRANCE_APPLICATION_ID`, `OPENMETEO_API_KEY` (facultative) |
 | `swiss-weather` | PyPI `swiss-weather-mcp` (MeteoSwiss) | aucune |
 | `swiss` | npm `mcp-swiss` (SLF, MétéoSuisse, CFF…) | aucune |
 
 ## Réglages de l'environnement cloud (claude.ai/code → environnement → Modifier)
 
 - **Variables d'environnement** : `METEOFRANCE_APPLICATION_ID=…` (la valeur de `~/mcp-servers/bera-mcp/.env`). Jamais dans le dépôt.
+- `OPENMETEO_API_KEY=…` (facultative) : sans elle, Open-Meteo répond 429 depuis le cloud (IP partagée) et `meteo_prevision` bascule sur MET Norway, moins fin en montagne.
 - **Accès réseau** : « Complet », ou « Personnalisé » avec au moins
-  `public-api.meteofrance.fr`, `portail-api.meteofrance.fr`, `*.meteoswiss.ch`, `*.admin.ch`, `*.geo.admin.ch`, `*.slf.ch`, `*.opendata.swiss`, `transport.opendata.ch`.
+  `public-api.meteofrance.fr`, `portail-api.meteofrance.fr`, `*.meteoswiss.ch`, `*.admin.ch`, `*.geo.admin.ch`, `*.slf.ch`, `*.opendata.swiss`, `transport.opendata.ch`, `api.open-meteo.com`, `customer-api.open-meteo.com`, `api.met.no`.
 
 Les serveurs s'installent au premier lancement (npm, pip/uvx) puis démarrent ; `.claude/settings.json` les approuve d'office.
 

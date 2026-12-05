@@ -8,6 +8,7 @@ import { formatBRA, NIVEAUX } from "./bra.js";
 import { bulletin, resolveMassif } from "./api.js";
 import { choisirStations, series, dernierRelevé6m, resumeStation, texteResume, tableauHoraire } from "./obs.js";
 import { vigilance } from "./vigilance.js";
+import { previsions, POINTS_MASSIFS } from "./meteo.js";
 
 const ok = (t) => ({ content: [{ type: "text", text: t }] });
 const ko = (e) => ({ content: [{ type: "text", text: `Erreur : ${e.message}` }], isError: true });
@@ -157,6 +158,44 @@ server.registerTool(
   async ({ departements }) => {
     try {
       return ok(await vigilance(departements));
+    } catch (e) {
+      return ko(e);
+    }
+  }
+);
+
+// --- Prévisions ---
+server.registerTool(
+  "meteo_prevision",
+  {
+    title: "Prévision météo montagne",
+    description:
+      "Prévision par jour (créneau 6 h-18 h, heure de Paris) pour des massifs BERA des Alpes du Nord ou des points précis : ciel, précipitations, neige, vent en crête, rafales, iso 0 °C, températures, plus un niveau indicatif (ok / moyen / eleve) et une ligne prête pour la routine. Un seul appel groupé, résultat gardé 3 h en cache : appelle-le une fois avec tous les massifs et tous les jours au lieu d'un appel par sortie. Source Open-Meteo (AROME), secours MET Norway.",
+    inputSchema: {
+      massifs: z.array(z.union([z.string(), z.number()])).optional().describe("Noms ou identifiants BERA (Alpes du Nord)"),
+      points: z.array(z.object({ nom: z.string(), lat: z.number(), lon: z.number(), alt: z.number().describe("Altitude en m (crête visée)") })).optional().describe("Points précis, ex. hors France"),
+      jours: z.array(z.string()).optional().describe("Dates AAAA-MM-JJ ; omis = aujourd'hui à J+4"),
+      format: z.enum(["texte", "json"]).default("texte"),
+    },
+  },
+  async ({ massifs, points, jours, format }) => {
+    try {
+      const pts = [
+        ...(massifs || []).map((q) => {
+          const m = resolveMassif(q);
+          const p = POINTS_MASSIFS[m.id];
+          if (!p) throw new Error(`Pas de point météo pour le massif ${m.nom} : passe-le dans « points ».`);
+          return { nom: m.nom, ...p };
+        }),
+        ...(points || []),
+      ];
+      if (!pts.length) return ok("Indique au moins un massif ou un point.");
+      const js = jours?.length ? [...jours].sort() : Array.from({ length: 5 }, (_, i) => new Date(Date.now() + i * 864e5).toLocaleDateString("fr-CA", { timeZone: "Europe/Paris" }));
+      const r = await previsions(pts, js);
+      if (format === "json") return ok(JSON.stringify(r, null, 2));
+      const lignes = [`Source : ${r.source}${r.cache ? " (cache)" : ""}${r.erreur_open_meteo ? ` — Open-Meteo indisponible : ${r.erreur_open_meteo.slice(0, 80)}` : ""}`, "", "| Lieu | Jour | Niveau | Météo (6 h-18 h) |", "|---|---|---|---|"];
+      for (const p of r.points) for (const d of p.jours) lignes.push(`| ${p.nom} (${p.alt} m) | ${d.jour} | ${d.niveau_meteo ?? "-"} | ${d.meteo} |`);
+      return ok(lignes.join("\n"));
     } catch (e) {
       return ko(e);
     }
