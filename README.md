@@ -23,3 +23,11 @@ Le code de référence reste `~/mcp-servers/bera-mcp` sur le Mac. Pour reporter 
 
     rsync -a --exclude node_modules --exclude .env --exclude .DS_Store ~/mcp-servers/bera-mcp/ ~/mcp-servers/mcp-cloud/bera-mcp/
     cd ~/mcp-servers/mcp-cloud && git add -A && git commit -m "bera: màj" && git push
+
+## Prépa rando Alpes du Nord (artifact)
+
+`prepa-rando/refresh.mjs` rafraîchit le `data.json` de l'artifact avec le code du MCP bera (BERA, stations, `meteo_prevision`) ; le socle c2c/OSRM reste celui de `collect.mjs` (Mac).
+
+    NODE_USE_ENV_PROXY=1 node prepa-rando/refresh.mjs data.json data.new.json
+
+La page est découpée en `index.html` + `app.css` + `app.js` + `leaflet.css` : modifier un fichier avec `edit_version` (`path`) et republier `data.json` avec `publish_files`, sans faire transiter la page.
