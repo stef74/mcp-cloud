@@ -9,6 +9,7 @@ import { bulletin, resolveMassif } from "./api.js";
 import { choisirStations, series, dernierRelevé6m, resumeStation, texteResume, tableauHoraire } from "./obs.js";
 import { vigilance } from "./vigilance.js";
 import { previsions, POINTS_MASSIFS } from "./meteo.js";
+import { REGIONS_IT, trouverSecteur, bulletinsItalie, formatItalie, tableauItalie } from "./eaws.js";
 
 const ok = (t) => ({ content: [{ type: "text", text: t }] });
 const ko = (e) => ({ content: [{ type: "text", text: `Erreur : ${e.message}` }], isError: true });
@@ -75,6 +76,40 @@ server.registerTool(
       })
     );
     return ok(["| Massif | Risque maxi | Par altitude | Pentes critiques | Neige fraîche prévue (cm, maxi/jour) | Résumé |", "|---|---|---|---|---|---|", ...rows].join("\n"));
+  }
+);
+
+// --- Bulletins italiens (AINEVA) ---
+server.registerTool(
+  "bera_italie",
+  {
+    title: "Bulletin d'avalanche Vallée d'Aoste et Piémont",
+    description:
+      "Bulletin d'avalanche officiel (AINEVA, en français) de la Vallée d'Aoste et du Piémont : risque par altitude, pentes critiques, problèmes avalancheux, manteau neigeux, tendance, lien source. Sans secteur : tableau comparatif de la région (ou des deux). Avec secteur : bulletin complet.",
+    inputSchema: {
+      secteur: z.string().optional().describe("Nom ou code EAWS, ex. « Val Veny », « Cogne », « Valgrisenche », « IT-21-TO-05 » ; omis = tableau de tous les secteurs"),
+      region: z.enum(["aoste", "piemont"]).optional().describe("Limiter à une région"),
+      date: z.string().optional().describe("Jour visé AAAA-MM-JJ ; omis = dernier bulletin publié (celui du lendemain paraît vers 17 h)"),
+      format: z.enum(["texte", "json"]).default("texte"),
+    },
+  },
+  async ({ secteur, region, date, format }) => {
+    try {
+      if (secteur) {
+        const s = trouverSecteur(secteur, region);
+        const b = (await bulletinsItalie(s.region, date)).find((x) => x.secteurs.some((y) => y.id === s.id));
+        if (!b) throw new Error(`Le bulletin publié ne couvre pas le secteur ${s.nom} (${s.id}).`);
+        b.url = b.url.replace(/region=.*/, `region=${s.id}`);
+        return ok(format === "json" ? JSON.stringify({ massif: s.nom, id: s.id, ...b }, null, 2) : formatItalie(b, s));
+      }
+      const regions = region ? [region] : Object.keys(REGIONS_IT);
+      const res = await Promise.allSettled(regions.map((r) => bulletinsItalie(r, date)));
+      if (res.every((r) => r.status === "rejected")) throw new Error(res.map((r) => r.reason.message).join(" "));
+      if (format === "json") return ok(JSON.stringify(res.map((r, i) => (r.status === "fulfilled" ? r.value : { region: REGIONS_IT[regions[i]].nom, erreur: r.reason.message })).flat(), null, 2));
+      return ok(res.map((r, i) => (r.status === "rejected" ? `## ${REGIONS_IT[regions[i]].nom}\nErreur : ${r.reason.message}` : r.value.length ? tableauItalie(r.value) : `## ${REGIONS_IT[regions[i]].nom}\nBulletin vide.`)).join("\n\n"));
+    } catch (e) {
+      return ko(e);
+    }
   }
 );
 
