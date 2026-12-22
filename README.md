@@ -10,7 +10,7 @@ Serveurs MCP montagne pour les sessions cloud de Claude Code (claude.ai/code) :
 
 ## Réglages de l'environnement cloud (claude.ai/code → environnement → Modifier)
 
-- **Variables d'environnement** : `METEOFRANCE_APPLICATION_ID=…` (la valeur de `~/mcp-servers/bera-mcp/.env`). Jamais dans le dépôt.
+- **Variables d'environnement** : `METEOFRANCE_APPLICATION_ID=…` (l'Application ID du portail Météo-France, voir `bera-mcp/README.md`). Jamais dans le dépôt.
 - `OPENMETEO_API_KEY=…` (facultative) : sans elle, Open-Meteo répond 429 depuis le cloud (IP partagée) et `meteo_prevision` bascule sur MET Norway, moins fin en montagne.
 - **Accès réseau** : « Complet », ou « Personnalisé » avec au moins
   `public-api.meteofrance.fr`, `portail-api.meteofrance.fr`, `*.meteoswiss.ch`, `*.admin.ch`, `*.geo.admin.ch`, `*.slf.ch`, `*.opendata.swiss`, `transport.opendata.ch`, `api.open-meteo.com`, `customer-api.open-meteo.com`, `api.met.no`, `bollettini.aineva.it`, `www.skipass.com`.
@@ -22,7 +22,6 @@ Les serveurs s'installent au premier lancement (npm, pip/uvx) puis démarrent ; 
 
 ## Mise à jour du BERA
 
-Le code de référence reste `~/mcp-servers/bera-mcp` sur le Mac. Pour reporter une modification :
+La référence est ce dépôt, branche `main`. Toute modification passe par une pull request ; rien n'est à copier depuis un ordinateur.
 
-    rsync -a --exclude node_modules --exclude .env --exclude .DS_Store ~/mcp-servers/bera-mcp/ ~/mcp-servers/mcp-cloud/bera-mcp/
-    cd ~/mcp-servers/mcp-cloud && git add -A && git commit -m "bera: màj" && git push
+L'environnement cloud « Default » installe ce dépôt avec son script d'installation (`git clone` dans `/opt/mcp-cloud`). Ce script est mis en cache : après une fusion, les nouvelles sessions peuvent garder l'ancien code jusqu'au renouvellement du cache. Modifier le script le renouvelle tout de suite.
