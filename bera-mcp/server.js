@@ -10,6 +10,7 @@ import { choisirStations, series, dernierRelevé6m, resumeStation, texteResume, 
 import { vigilance } from "./vigilance.js";
 import { previsions, texteModeles, POINTS_MASSIFS } from "./meteo.js";
 import { CATALOGUE } from "./modeles.js";
+import { classement, formatFiabilite } from "./fiabilite.js";
 import { bulletins, formatBulletins, ZONES } from "./bulletins.js";
 import { REGIONS_IT, trouverSecteur, bulletinsItalie, formatItalie, tableauItalie } from "./eaws.js";
 import { neigeReelle, formatNeige } from "./neige.js";
@@ -250,6 +251,29 @@ server.registerTool(
       lignes.push("", "| Lieu | Jour | Niveau | Météo (6 h-18 h) |", "|---|---|---|---|");
       for (const p of r.points) for (const d of p.jours) lignes.push(`| ${p.nom} (${p.alt} m) | ${d.jour} | ${d.niveau_meteo ?? "-"} | ${d.meteo} |`);
       return ok(lignes.join("\n"));
+    } catch (e) {
+      return ko(e);
+    }
+  }
+);
+
+// --- Fiabilité des modèles ---
+server.registerTool(
+  "meteo_fiabilite",
+  {
+    title: "Quel modèle météo croire",
+    description:
+      "Classement des 19 modèles météo selon leur écart aux mesures des stations (température, précipitations, rafales), par massif, recalculé chaque jour sur les derniers mois. À utiliser pour « quel modèle croire », ou avant meteo_prevision quand les modèles se contredisent. Sans massif : tableau de toutes les zones et de tous les massifs.",
+    inputSchema: {
+      massif: z.union([z.string(), z.number()]).optional().describe("Nom ou identifiant BERA, ex. « Aravis »"),
+      echeance: z.union([z.literal(1), z.literal(3)]).default(1).describe("1 = prévision pour le lendemain, 3 = à trois jours"),
+      format: z.enum(["texte", "json"]).default("texte"),
+    },
+  },
+  async ({ massif, echeance, format }) => {
+    try {
+      const c = await classement();
+      return ok(format === "json" ? JSON.stringify(c.horizons[echeance], null, 1) : formatFiabilite(c, { massif, echeance }));
     } catch (e) {
       return ko(e);
     }
