@@ -1,4 +1,4 @@
-// Où skier ce week-end : classe les massifs des Alpes du Nord pour le samedi et le dimanche.
+// Où skier ce week-end : classe les massifs des Alpes du Nord, du Valais et du Val d'Aoste pour le samedi et le dimanche.
 // L'avalanche écarte un massif (elle ne fait pas que baisser sa note) ; sans bulletin valable, pas de classement.
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -8,6 +8,7 @@ import { MASSIFS } from "./massifs.js";
 import { POINTS_MASSIFS, iso0, previsions, niveauMeteo } from "./meteo.js";
 import { CATALOGUE, lireModele, ATTRIBUTION } from "./modeles.js";
 import { neigeReelle } from "./neige.js";
+import { VOISINS, bulletinsVoisins, neigeSuisse, SOURCES_VOISINS } from "./voisins.js";
 
 // Minutes de voiture depuis Annecy (OSRM, 2026-12-22, sans trafic ni neige) jusqu'à un départ courant du massif
 export const ROUTE_MIN = { 1: 94, 2: 41, 3: 76, 4: 38, 5: 81, 6: 118, 7: 83, 8: 142, 9: 97, 10: 102, 11: 142, 12: 132, 14: 108, 15: 150 };
@@ -95,6 +96,7 @@ export function risqueJour(b, jour, neigeApres = 0, vent = 0) {
   if (j2 && jour === j2.jour) return { niveau: j2.niveau };
   let n = j2?.niveau ?? b.risque.maxi;
   if (n == null) return { niveau: null };
+  if (b.tendance?.hausse) n = Math.min(5, n + 1);
   if (neigeApres >= 50) n = Math.max(n, 4);
   else if (neigeApres >= 20 || (neigeApres >= 10 && vent >= 40)) n = Math.max(n, 3);
   return { niveau: n, estime: true, dernier: j2?.jour ?? fin };
@@ -126,16 +128,21 @@ export function noter({ fraiche_cm, sol_cm, meteo: m, risque, route_min }) {
   return { note: Math.round(Math.max(0, Math.min(10, note)) * 10) / 10, points: pts };
 }
 
-export async function classer({ aujourdhui = jourParis(), maintenant = Date.now(), ids = Object.keys(ROUTE_MIN).map(Number) } = {}) {
+export async function classer({ aujourdhui = jourParis(), maintenant = Date.now(), ids = Object.keys(ROUTE_MIN).map(Number), voisins = VOISINS } = {}) {
   const jours = weekEnd(aujourdhui);
-  const massifs = ids.map((id) => ({ ...MASSIFS.find((m) => m.id === id), ...POINTS_MASSIFS[id], id }));
-  const beras = await Promise.all(massifs.map((m) => bulletinSur(m.id)));
+  const massifs = [...ids.map((id) => ({ ...MASSIFS.find((m) => m.id === id), ...POINTS_MASSIFS[id], id, route: ROUTE_MIN[id] })), ...voisins];
+  const manques = [];
+  const [bV, solCH, ...bF] = await Promise.all([
+    voisins.length ? bulletinsVoisins() : {},
+    voisins.length ? neigeSuisse().catch((e) => { manques.push(`neige au sol en Suisse : ${e.message}`); return {}; }) : {},
+    ...ids.map(bulletinSur),
+  ]);
+  const beras = [...bF, ...voisins.map((v) => bV[v.id])];
   // Tranches de 24 h utiles : trois matins avant chaque jour, plus tout ce qui suit la portée du BERA
   const matins = [];
   for (let j = jourPlus(jours[0], -2) < aujourdhui ? jourPlus(jours[0], -2) : aujourdhui; j <= jours.at(-1); j = jourPlus(j, 1)) matins.push(j);
   const [met, tr] = await Promise.allSettled([previsions(massifs, jours, { modeles: Object.keys(CATALOGUE) }), tranchesModeles(massifs, matins)]);
   if (met.status === "rejected") throw new Error(`Prévision indisponible, pas de classement : ${met.reason.message}`);
-  const manques = [];
   if (tr.status === "rejected") manques.push(`neige à venir : ${tr.reason.message}`);
   const ko = Object.keys(met.value.erreurs || {});
   if (ko.length) manques.push(`modèles météo indisponibles : ${ko.map((k) => CATALOGUE[k].nom).join(", ")}`);
@@ -150,7 +157,7 @@ export async function classer({ aujourdhui = jourParis(), maintenant = Date.now(
     const tranche = (j) => dB[j] ?? dM[j];
     const orient = b?.orientations_critiques || [];
     const h2000 = b?.enneigement?.hauteurs?.find((x) => x.altitude === 2000);
-    const sol_cm = h2000 ? Math.round((h2000.nord_cm + h2000.sud_cm) / 2) : null;
+    const sol_cm = h2000 ? Math.round((h2000.nord_cm + h2000.sud_cm) / 2) : solCH[m.id] ?? null;
     const js = jours.map((jour, k) => {
       const c = met.value.points[i].jours[k].consensus;
       const f = [-2, -1, 0].map((n) => tranche(jourPlus(jour, n)));
@@ -162,22 +169,22 @@ export async function classer({ aujourdhui = jourParis(), maintenant = Date.now(
       const risque = risqueJour(b, jour, apres, c.mediane?.vent_crete_kmh);
       if (!c.modeles) return { ...base, risque, exclu: "pas de prévision météo" };
       const exclu = exclusionAvalanche(risque, orient) || (niveauMeteo(c.mediane) === "eleve" ? "mauvais temps (vent ou précipitations forts)" : null);
-      return { ...base, risque, exclu, ...noter({ fraiche_cm, sol_cm, meteo: c.mediane, risque, route_min: ROUTE_MIN[m.id] }) };
+      return { ...base, risque, exclu, ...noter({ fraiche_cm, sol_cm, meteo: c.mediane, risque, route_min: m.route }) };
     });
     const ouverts = js.filter((x) => !x.exclu);
     const mieux = ouverts.length ? ouverts.reduce((a, x) => (x.note > a.note ? x : a)) : null;
-    return { id: m.id, massif: m.nom, alt: m.alt, route_min: ROUTE_MIN[m.id], sans_bera: motifBera, orientations: orient, seuil: b?.risque.altitude_seuil || null, risque_bas: b?.risque.niveau1 ?? null, situations: b?.situations_avalancheuses || [], jours: js, mieux };
+    return { id: m.id, massif: m.nom, alt: m.alt, route_min: m.route, tunnel: m.tunnel, voisin: !!m.pays, sans_bera: motifBera, orientations: orient, seuil: b?.risque.altitude_seuil || null, risque_bas: b?.risque.niveau1 ?? null, situations: b?.situations_avalancheuses || [], jours: js, mieux };
   });
   const classes = lignes.filter((l) => l.mieux).sort((a, b) => b.mieux.note - a.mieux.note || a.route_min - b.route_min);
-  // Chaussage relevé sur le terrain, pour les trois premiers
-  await Promise.all(classes.slice(0, 3).map(async (l) => {
+  // Chaussage relevé sur le terrain, pour les trois premiers massifs français
+  await Promise.all(classes.filter((l) => !l.voisin).slice(0, 3).map(async (l) => {
     try {
       l.terrain = (await neigeReelle(l.id)).constats.find((c) => /chaussage/i.test(c)) || null;
     } catch (e) {
       manques.push(`neige réelle ${l.massif} : ${e.message}`);
     }
   }));
-  return { aujourdhui, jours, classes, exclus: lignes.filter((l) => !l.mieux && !l.sans_bera), sans_bera: lignes.filter((l) => l.sans_bera), manques, source: ATTRIBUTION };
+  return { aujourdhui, jours, classes, exclus: lignes.filter((l) => !l.mieux && !l.sans_bera), sans_bera: lignes.filter((l) => l.sans_bera), manques, source: `${voisins.length ? `${SOURCES_VOISINS} ; ` : ""}${ATTRIBUTION}` };
 }
 
 // --- mise en forme ---
@@ -187,7 +194,7 @@ const txtRisque = (r) => (r.niveau == null ? "?" : `${r.niveau}${r.estime ? "*" 
 export function prudence(l) {
   const n = Math.max(...l.jours.map((x) => x.risque.niveau ?? 0));
   if (n < 3) return "";
-  return `prudence, pentes ${l.orientations.join(" ")}${l.seuil ? ` au-dessus de ${l.seuil} m` : ""}`;
+  return `prudence, pentes ${l.orientations.join(" ")}${l.seuil ? ` au-dessus de ${/^\d+$/.test(l.seuil) ? `${l.seuil} m` : `la ${l.seuil}`}` : ""}`;
 }
 // Raison courte : ce qui pèse le plus, en clair
 export function raison(d) {
@@ -205,7 +212,7 @@ export function raison(d) {
 export function formatWeekEnd(r) {
   const L = [`# Où skier : ${r.jours.map(JJ).join(" et ")}`, ""];
   L.push(`| Rang | Massif | Note | Jour | Avalanche (${r.jours.map((j) => JJ(j).slice(0, 3)).join("/")}) | Raison | Route | Attention |`, "|---|---|---|---|---|---|---|---|");
-  r.classes.forEach((l, i) => L.push(`| ${i + 1} | ${l.massif} | ${l.mieux.note} | ${JJ(l.mieux.jour)} | ${l.jours.map((x) => txtRisque(x.risque)).join("/")} | ${raison(l.mieux)}, ${l.mieux.sol_cm ?? "?"} cm au sol à 2000 m | ${duree(l.route_min)} | ${[prudence(l), ...l.jours.filter((x) => x.exclu).map((x) => `${JJ(x.jour)} écarté : ${x.exclu}`)].filter(Boolean).join(" ; ") || "-"} |`));
+  r.classes.forEach((l, i) => L.push(`| ${i + 1} | ${l.massif} | ${l.mieux.note} | ${JJ(l.mieux.jour)} | ${l.jours.map((x) => txtRisque(x.risque)).join("/")} | ${raison(l.mieux)}, ${l.mieux.sol_cm == null ? "neige au sol inconnue" : `${l.mieux.sol_cm} cm au sol vers 2000 m`} | ${duree(l.route_min)} | ${[prudence(l), l.tunnel && "tunnel du Mont-Blanc payant", ...l.jours.filter((x) => x.exclu).map((x) => `${JJ(x.jour)} écarté : ${x.exclu}`)].filter(Boolean).join(" ; ") || "-"} |`));
   const autre = r.classes.slice(0, 3).flatMap((l) => l.jours.filter((x) => x !== l.mieux && !x.exclu).map((x) => `- ${l.massif}, ${JJ(x.jour)} (${x.note}) : ${raison(x)}`));
   if (autre.length) L.push("", "L'autre jour, pour les trois premiers :", ...autre);
   if (r.exclus.length) L.push("", "Écartés :", ...r.exclus.map((l) => `- ${l.massif} : ${[...new Set(l.jours.map((x) => x.exclu))].join(" ; ")}`));
