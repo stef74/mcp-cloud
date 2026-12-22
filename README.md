@@ -4,16 +4,16 @@ Serveurs MCP montagne pour les sessions cloud de Claude Code (claude.ai/code) :
 
 | Serveur | Source | Clé |
 |---|---|---|
-| `bera` | `bera-mcp/` : BERA, observations des stations (Nivôse), vigilance Météo-France, bulletins avalanche Vallée d'Aoste et Piémont `bera_italie` (AINEVA, CC BY 4.0), prévision `meteo_prevision` (Open-Meteo, secours MET Norway), bulletins rédigés Skipass `meteo_bulletins_texte`, neige mesurée croisée avec les sorties Skitour et camptocamp `neige_reelle` | `METEOFRANCE_APPLICATION_ID`, `OPENMETEO_API_KEY` et `SKITOUR_CLE` (facultatives) |
+| `bera` | `bera-mcp/` : BERA, observations des stations (Nivôse), vigilance Météo-France, bulletins avalanche Vallée d'Aoste et Piémont `bera_italie` (AINEVA, CC BY 4.0), prévision `meteo_prevision` (Open-Meteo, ou jusqu'à 19 modèles sans quota via ses fichiers publics AWS ; secours MET Norway), bulletins rédigés Skipass `meteo_bulletins_texte`, neige mesurée croisée avec les sorties Skitour et camptocamp `neige_reelle` | `METEOFRANCE_APPLICATION_ID`, `OPENMETEO_API_KEY` et `SKITOUR_CLE` (facultatives) |
 | `swiss-weather` | PyPI `swiss-weather-mcp` (MeteoSwiss) | aucune |
 | `swiss` | npm `mcp-swiss` (SLF, MétéoSuisse, CFF…) | aucune |
 
 ## Réglages de l'environnement cloud (claude.ai/code → environnement → Modifier)
 
 - **Variables d'environnement** : `METEOFRANCE_APPLICATION_ID=…` (l'Application ID du portail Météo-France, voir `bera-mcp/README.md`). Jamais dans le dépôt.
-- `OPENMETEO_API_KEY=…` (facultative) : sans elle, Open-Meteo répond 429 depuis le cloud (IP partagée) et `meteo_prevision` bascule sur MET Norway, moins fin en montagne.
+- `OPENMETEO_API_KEY=…` (facultative) : sans elle, Open-Meteo répond 429 depuis le cloud (IP partagée) et `meteo_prevision` bascule sur les fichiers publics AWS, puis sur MET Norway.
 - **Accès réseau** : « Complet », ou « Personnalisé » avec au moins
-  `public-api.meteofrance.fr`, `portail-api.meteofrance.fr`, `*.meteoswiss.ch`, `*.admin.ch`, `*.geo.admin.ch`, `*.slf.ch`, `*.opendata.swiss`, `transport.opendata.ch`, `api.open-meteo.com`, `customer-api.open-meteo.com`, `api.met.no`, `bollettini.aineva.it`, `www.skipass.com`, `skitour.fr`, `api.camptocamp.org`.
+  `public-api.meteofrance.fr`, `portail-api.meteofrance.fr`, `*.meteoswiss.ch`, `*.admin.ch`, `*.geo.admin.ch`, `*.slf.ch`, `*.opendata.swiss`, `transport.opendata.ch`, `api.open-meteo.com`, `customer-api.open-meteo.com`, `openmeteo.s3.amazonaws.com`, `api.met.no`, `bollettini.aineva.it`, `www.skipass.com`, `skitour.fr`, `api.camptocamp.org`.
 
 Dans un projet claude.ai, choisis cet environnement dans les réglages du projet : sans choix, les sessions tournent sur
 l'environnement intégré, qui bloque toutes les sources météo (`meteo_prevision` répond alors « injoignable »).

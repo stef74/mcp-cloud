@@ -11,9 +11,14 @@ Outils observations et vigilance (même application Météo-France, abonnée aus
 - `meteo_observations` : mesures réelles des stations (dernière obs, et bilan sur 1 à 120 h : T mini/maxi, rafale maxi, précipitations, évolution de la hauteur de neige), tableau horaire en option. API DPObs **v2** et DPPaquetObs **v2** (la v1 renvoie 403).
 - `meteo_vigilance` : vigilance en cours par département pour aujourd'hui et demain ; bulletin rédigé ajouté seulement en orange ou rouge.
 
-Prévision : `meteo_prevision` (Open-Meteo, secours MET Norway), massifs des Alpes et des Pyrénées ou points libres.
+Prévision : `meteo_prevision` (Open-Meteo ; secours : fichiers publics AWS, puis MET Norway), massifs des Alpes et des Pyrénées ou points libres.
 - `comparer: true` : AROME, ICON et ECMWF côte à côte en un seul appel, avec les écarts et le niveau le plus pessimiste. « AROME » est prolongé par ARPEGE et s'arrête vers J+3 ; un jour couvert en partie est marqué « hors portée du modèle ».
 - Iso 0 °C recalculé depuis les niveaux de pression (850 à 600 hPa) ; limite pluie-neige = iso 0 °C - 300 m, un ordre de grandeur (200 à 400 m selon l'intensité). Neige estimée à 1 cm par mm au-dessus de cette limite.
+
+- `modeles: ["tous"]` (ou une liste) : jusqu'à 19 modèles, avec médiane, étendue et nombre de modèles qui voient au moins 5 cm. Lus dans les [fichiers publics d'Open-Meteo sur AWS](https://github.com/open-meteo/open-data) (CC BY 4.0) : ni clé, ni quota annoncé, contrairement à l'API (10 000 appels/jour par IP). Seuls quelques Ko par variable sont lus, à la cellule que choisirait l'API. Code dans `modeles.js`.
+  - Fins : AROME, ICON-CH1, ICON-CH2, ICON-2I, ICON-D2, ALADIN, C-LAEF, HARMONIE (1 à 2,5 km, 1 à 5 jours). Dans les Pyrénées, seuls AROME et HARMONIE couvrent la zone.
+  - Moyens et mondiaux : ICON-EU, ECMWF IFS, UKMO, ARPEGE, ICON, GFS, GRAPES, GEM, AIFS (IA), AIGFS (IA), GSM (7 à 55 km, 4 à 15 jours).
+  - Limites : les modèles de plus de 10 km lissent le relief et sous-estiment souvent la neige en montagne ; ICON compte jusqu'à six versions dans la médiane ; ICON-CH1 et CH2 ne donnent pas le vent à 700 hPa.
 
 Neige réelle : `neige_reelle`, massifs des Alpes. Croise trois sources et signale les écarts :
 - hauteurs mesurées par les stations proches et les Nivôse (environ 4 jours d'historique horaire, pics aberrants écartés) ;
@@ -25,4 +30,4 @@ Bulletins rédigés (sans clé) :
 
 Clé : sur https://portail-api.meteofrance.fr (abonnement à l'API « Bulletins Neige et Avalanches »), menu Mes API > Générer token, copier l'**Application ID**. Dans le cloud, le mettre dans la variable `METEOFRANCE_APPLICATION_ID` de l'environnement. Pour un essai sur un ordinateur, lancer `scripts/set-cle.sh` (saisie masquée, écrit la même variable dans `.env`). Les jetons sont alors renouvelés automatiquement. Une clé API (`scripts/set-cle.sh --api-key`) expire, elle, à la date choisie. Le `.env` est relu à chaque appel : pas besoin de redémarrer le serveur.
 
-Tests : `node test/handshake.mjs` (BERA), `node test/obs-vigilance.mjs` (observations et vigilance), `node test/meteo.mjs` (prévision en direct), `node test/meteo-modeles.mjs` et `node test/meteo-repli.mjs` (prévision, sans réseau), `node test/bulletins.mjs` (bulletins rédigés ; `--direct` pour interroger Skipass), `node test/neige.mjs` (neige réelle, sans réseau ; `--direct` pour un appel réel), `node test/eaws.mjs` (Italie, sans réseau ; `--live` ajoute l'appel réel)
+Tests : `node test/handshake.mjs` (BERA), `node test/obs-vigilance.mjs` (observations et vigilance), `node test/meteo.mjs` (prévision en direct), `node test/meteo-modeles.mjs`, `node test/meteo-repli.mjs` et `node test/modeles.mjs` (prévision, sans réseau ; `--direct` pour comparer `modeles.js` à l'API), `node test/bulletins.mjs` (bulletins rédigés ; `--direct` pour interroger Skipass), `node test/neige.mjs` (neige réelle, sans réseau ; `--direct` pour un appel réel), `node test/eaws.mjs` (Italie, sans réseau ; `--live` ajoute l'appel réel)

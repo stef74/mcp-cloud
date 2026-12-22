@@ -8,7 +8,8 @@ import { formatBRA, NIVEAUX } from "./bra.js";
 import { bulletin, resolveMassif } from "./api.js";
 import { choisirStations, series, dernierRelevé6m, resumeStation, texteResume, tableauHoraire } from "./obs.js";
 import { vigilance } from "./vigilance.js";
-import { previsions, POINTS_MASSIFS } from "./meteo.js";
+import { previsions, texteModeles, POINTS_MASSIFS } from "./meteo.js";
+import { CATALOGUE } from "./modeles.js";
 import { bulletins, formatBulletins, ZONES } from "./bulletins.js";
 import { REGIONS_IT, trouverSecteur, bulletinsItalie, formatItalie, tableauItalie } from "./eaws.js";
 import { neigeReelle, formatNeige } from "./neige.js";
@@ -207,16 +208,17 @@ server.registerTool(
   {
     title: "Prévision météo montagne",
     description:
-      "Prévision par jour (créneau 6 h-18 h, heure de Paris) pour des massifs BERA (Alpes du Nord, Alpes du Sud, Pyrénées) ou des points précis : ciel, précipitations, neige, vent en crête, rafales, iso 0 °C, limite pluie-neige, températures, plus un niveau indicatif (ok / moyen / eleve) et une ligne prête pour la routine. Un seul appel groupé, résultat gardé 3 h en cache : appelle-le une fois avec tous les massifs et tous les jours au lieu d'un appel par sortie. Avec comparer=true, AROME, ICON et ECMWF côte à côte dans la même réponse, avec leurs écarts et le niveau le plus pessimiste. Limite pluie-neige = iso 0 °C - 300 m, ordre de grandeur. Source Open-Meteo (choix automatique du modèle sans comparer : ICON dans les Alpes, AROME dans les Pyrénées), secours MET Norway.",
+      "Prévision par jour (créneau 6 h-18 h, heure de Paris) pour des massifs BERA (Alpes du Nord, Alpes du Sud, Pyrénées) ou des points précis : ciel, précipitations, neige, vent en crête, rafales, iso 0 °C, limite pluie-neige, températures, plus un niveau indicatif (ok / moyen / eleve) et une ligne prête pour la routine. Un seul appel groupé, résultat gardé 3 h en cache : appelle-le une fois avec tous les massifs et tous les jours au lieu d'un appel par sortie. Avec comparer=true, AROME, ICON et ECMWF côte à côte dans la même réponse, avec leurs écarts et le niveau le plus pessimiste. Limite pluie-neige = iso 0 °C - 300 m, ordre de grandeur. Source Open-Meteo (choix automatique du modèle sans comparer : ICON dans les Alpes, AROME dans les Pyrénées), secours : mêmes modèles lus dans les fichiers publics d'Open-Meteo sur AWS, puis MET Norway. Avec modeles=[\"tous\"], jusqu'à 19 modèles lus directement dans ces fichiers, sans quota : médiane, étendue et nombre de modèles qui voient de la neige, utile pour juger la fiabilité, surtout au-delà de 3 jours.",
     inputSchema: {
       massifs: z.array(z.union([z.string(), z.number()])).optional().describe("Noms ou identifiants BERA (hors Corse)"),
       points: z.array(z.object({ nom: z.string(), lat: z.number(), lon: z.number(), alt: z.number().describe("Altitude en m (crête visée)") })).optional().describe("Points précis, ex. hors France"),
       jours: z.array(z.string()).optional().describe("Dates AAAA-MM-JJ ; omis = aujourd'hui à J+4"),
       comparer: z.boolean().default(false).describe("Compare AROME, ICON et ECMWF (un seul appel) ; AROME s'arrête vers J+3"),
+      modeles: z.array(z.enum(["tous", ...Object.keys(CATALOGUE)])).optional().describe("Modèles à lire sans passer par l'API : [\"tous\"] ou une liste ; remplace comparer. Fins (1 à 2,5 km, 1 à 5 jours) : arome à harmonie ; moyens et mondiaux (jusqu'à 15 jours) : icon_eu à jma"),
       format: z.enum(["texte", "json"]).default("texte"),
     },
   },
-  async ({ massifs, points, jours, comparer, format }) => {
+  async ({ massifs, points, jours, comparer, modeles, format }) => {
     try {
       const pts = [
         ...(massifs || []).map((q) => {
@@ -229,11 +231,12 @@ server.registerTool(
       ];
       if (!pts.length) return ok("Indique au moins un massif ou un point.");
       const js = jours?.length ? [...jours].sort() : Array.from({ length: 5 }, (_, i) => new Date(Date.now() + i * 864e5).toLocaleDateString("fr-CA", { timeZone: "Europe/Paris" }));
-      const r = await previsions(pts, js, { comparer });
+      const r = await previsions(pts, js, { comparer, modeles: modeles?.includes("tous") ? Object.keys(CATALOGUE) : modeles });
       if (format === "json") return ok(JSON.stringify(r, null, 2));
+      if (modeles?.length) return ok(texteModeles(r));
       const lignes = [`Source : ${r.source}${r.cache ? " (cache)" : ""}${r.erreur_open_meteo ? ` — Open-Meteo indisponible : ${r.erreur_open_meteo.slice(0, 80)}` : ""}`];
       if (comparer) {
-        if (r.erreur_open_meteo) lignes.push("Comparaison impossible : un seul modèle disponible.");
+        if (r.source.startsWith("MET")) lignes.push("Comparaison impossible : un seul modèle disponible.");
         lignes.push("", "| Lieu | Jour | Modèle | Niveau | Météo (6 h-18 h) |", "|---|---|---|---|---|");
         for (const p of r.points)
           for (const d of p.jours) {

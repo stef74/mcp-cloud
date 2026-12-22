@@ -12,6 +12,7 @@
   "type": "module",
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
+    "@openmeteo/file-reader": "0.0.21",
     "fast-xml-parser": "^5.12.1",
     "zod": "^4.6.7"
   }
