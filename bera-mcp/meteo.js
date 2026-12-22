@@ -6,8 +6,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 
-// Point représentatif (crête typique ski de rando) par massif BERA des Alpes du Nord
+// Point représentatif (crête typique ski de rando) par massif BERA (vérifié dans les
+// périmètres de l'API DPBRA ; Andorre n'y figure pas)
 export const POINTS_MASSIFS = {
+  // Alpes du Nord
   1: { lat: 46.25, lon: 6.65, alt: 2200 }, // Chablais
   2: { lat: 45.9, lon: 6.45, alt: 2300 }, // Aravis
   3: { lat: 45.92, lon: 6.87, alt: 2800 }, // Mont-Blanc
@@ -16,12 +18,34 @@ export const POINTS_MASSIFS = {
   6: { lat: 45.55, lon: 6.9, alt: 3000 }, // Haute-Tarentaise
   7: { lat: 45.35, lon: 5.8, alt: 1900 }, // Chartreuse
   8: { lat: 45.2, lon: 6.0, alt: 2600 }, // Belledonne
-  9: { lat: 45.35, lon: 6.35, alt: 2600 }, // Maurienne
+  9: { lat: 45.22, lon: 6.4, alt: 2600 }, // Maurienne
   10: { lat: 45.4, lon: 6.75, alt: 3000 }, // Vanoise
   11: { lat: 45.3, lon: 7.0, alt: 3000 }, // Haute-Maurienne
   12: { lat: 45.12, lon: 6.12, alt: 2800 }, // Grandes-Rousses
   14: { lat: 44.95, lon: 5.5, alt: 2000 }, // Vercors
   15: { lat: 44.95, lon: 6.3, alt: 3000 }, // Oisans
+  // Alpes du Sud
+  13: { lat: 45.07, lon: 6.6, alt: 2800 }, // Thabor
+  16: { lat: 44.87, lon: 6.42, alt: 3000 }, // Pelvoux
+  17: { lat: 44.72, lon: 6.88, alt: 2800 }, // Queyras
+  18: { lat: 44.68, lon: 5.93, alt: 2300 }, // Dévoluy
+  19: { lat: 44.72, lon: 6.22, alt: 2600 }, // Champsaur
+  20: { lat: 44.5, lon: 6.62, alt: 2700 }, // Embrunais-Parpaillon
+  21: { lat: 44.42, lon: 6.85, alt: 2700 }, // Ubaye
+  22: { lat: 44.2, lon: 6.72, alt: 2500 }, // Haut-Var Haut-Verdon
+  23: { lat: 44.13, lon: 7.3, alt: 2600 }, // Mercantour
+  // Pyrénées
+  64: { lat: 42.99, lon: -1.0, alt: 1900 }, // Pays-Basque
+  65: { lat: 42.87, lon: -0.45, alt: 2400 }, // Aspe-Ossau
+  66: { lat: 42.85, lon: 0.05, alt: 2600 }, // Haute-Bigorre
+  67: { lat: 42.78, lon: 0.35, alt: 2600 }, // Aure-Louron
+  68: { lat: 42.72, lon: 0.55, alt: 2700 }, // Luchonnais
+  69: { lat: 42.8, lon: 1.05, alt: 2400 }, // Couserans
+  70: { lat: 42.66, lon: 1.5, alt: 2500 }, // Haute-Ariège
+  71: { lat: 42.58, lon: 1.6, alt: 2600 }, // Andorre
+  72: { lat: 42.65, lon: 1.97, alt: 2400 }, // Orlu-St-Barthélémy
+  73: { lat: 42.57, lon: 1.95, alt: 2500 }, // Capcir-Puymorens
+  74: { lat: 42.45, lon: 2.25, alt: 2500 }, // Cerdagne-Canigou
 };
 
 const UA = "bera-mcp/1.0 (routine meteo montagne)";
@@ -53,7 +77,15 @@ async function fetchJSON(url, { essais = 3, ecart = 1000 } = {}) {
     const attente = dernier + ecart - Date.now();
     if (attente > 0) await new Promise((r) => setTimeout(r, attente));
     dernier = Date.now();
-    const res = await fetch(url, { headers: { "User-Agent": UA, accept: "application/json" } });
+    let res;
+    try {
+      res = await fetch(url, { headers: { "User-Agent": UA, accept: "application/json" } });
+    } catch (e) {
+      // Pas de réponse HTTP : réseau coupé, ou hôte refusé par le proxy du cloud
+      const err = new Error(`${new URL(url).hostname} injoignable (${e.cause?.code || e.message})`, { cause: e });
+      err.reseau = true;
+      throw err;
+    }
     if (res.ok) return res.json();
     const txt = (await res.text()).slice(0, 200);
     if ((res.status !== 429 && res.status < 500) || /daily/i.test(txt)) throw new Error(`HTTP ${res.status} ${txt}`);
@@ -76,9 +108,68 @@ const somme = (a) => a.reduce((s, x) => s + x, 0);
 const r0 = (x) => (x == null ? null : Math.round(x));
 const r1 = (x) => (x == null ? null : Math.round(x * 10) / 10);
 
-// --- Open-Meteo : un seul appel pour tous les points ---
-const VARS_OM = ["temperature_2m", "precipitation", "snowfall", "cloud_cover", "wind_speed_10m", "wind_gusts_10m", "freezing_level_height", "wind_speed_700hPa"];
-async function openMeteo(points, jours) {
+// --- Isotherme 0 °C et limite pluie-neige ---
+// Recalculés depuis les niveaux de pression : freezing_level_height est absent d'AROME et d'ECMWF,
+// et parfois faux de plusieurs centaines de mètres avec ICON.
+const NIVEAUX_HPA = [850, 800, 700, 600];
+const Z_STD = { 850: 1450, 800: 1950, 700: 3000, 600: 4200 };
+const M_PAR_DEGRE = 150; // prolongement sous le niveau le plus bas / au-dessus du plus haut
+export function iso0(T, Z = {}) {
+  const pts = NIVEAUX_HPA.filter((l) => T[l] != null).map((l) => [Z[l] ?? Z_STD[l], T[l]]).sort((a, b) => a[0] - b[0]);
+  if (pts.length < 2) return null;
+  // Du haut vers le bas, pour garder le 0 °C le plus élevé en cas d'inversion
+  for (let i = pts.length - 1; i > 0; i--) {
+    const [z1, t1] = pts[i - 1], [z2, t2] = pts[i];
+    if (t1 > 0 && t2 <= 0) return z1 + ((z2 - z1) * t1) / (t1 - t2);
+  }
+  const [z, t] = pts[0][1] <= 0 ? pts[0] : pts[pts.length - 1];
+  return Math.max(0, z + t * M_PAR_DEGRE);
+}
+const ECART_PLUIE_NEIGE = 300; // ordre de grandeur (200 à 400 m selon l'intensité)
+const r50 = (x) => (x == null ? null : Math.round(x / 50) * 50);
+
+// Iso 0 °C moyen et limite pluie-neige (mini / maxi, sur les heures avec précipitations s'il y en a)
+function limites(isos, precips) {
+  const ok = isos.map((z, i) => [z, precips[i] ?? 0]).filter(([z]) => z != null);
+  const humides = ok.filter(([, p]) => p >= 0.1);
+  const l = (humides.length ? humides : ok).map(([z]) => Math.max(0, z - ECART_PLUIE_NEIGE));
+  return { iso0_m: r50(moy(ok.map(([z]) => z))), pluie_neige_min_m: r50(min(l)), pluie_neige_max_m: r50(max(l)) };
+}
+
+// --- Open-Meteo : un seul appel pour tous les points et tous les modèles ---
+export const MODELES = { AROME: "meteofrance_seamless", ICON: "icon_seamless", ECMWF: "ecmwf_ifs025" };
+const VARS_OM = [
+  "temperature_2m", "precipitation", "cloud_cover", "wind_speed_10m", "wind_gusts_10m", "wind_speed_700hPa",
+  ...NIVEAUX_HPA.flatMap((l) => [`temperature_${l}hPa`, `geopotential_height_${l}hPa`]),
+];
+
+function resumeJour(H, suffixe, alt, jour) {
+  const idx = H.time.map((t, i) => [t, i]).filter(([t]) => t.startsWith(jour) && +t.slice(11, 13) >= HEURES[0] && +t.slice(11, 13) <= HEURES[1]).map(([, i]) => i);
+  const col = (n) => idx.map((i) => H[n + suffixe]?.[i] ?? null);
+  const v = (n) => col(n).filter((x) => x != null);
+  // Échéance non couverte, même en partie : un cumul tronqué passerait pour du temps sec
+  if (!idx.length || v("temperature_2m").length < idx.length || v("precipitation").length < idx.length) return { jour, t_min: null, hors_portee: true };
+  const niveaux = NIVEAUX_HPA.map((l) => [l, col(`temperature_${l}hPa`), col(`geopotential_height_${l}hPa`)]);
+  const isos = idx.map((_, k) => iso0(Object.fromEntries(niveaux.map(([l, T]) => [l, T[k]])), Object.fromEntries(niveaux.map(([l, , Z]) => [l, Z[k]]))));
+  const precip = col("precipitation"), T2 = col("temperature_2m");
+  // ~1 cm par mm quand le point est au-dessus de la limite pluie-neige (snowfall n'est pas fiable près de 0 °C)
+  const neige = precip.filter((_, k) => (isos[k] != null ? alt >= isos[k] - ECART_PLUIE_NEIGE : T2[k] < 1));
+  const crete = v("wind_speed_700hPa").length ? v("wind_speed_700hPa") : v("wind_speed_10m");
+  return {
+    jour,
+    t_min: r0(min(T2)),
+    t_max: r0(max(T2)),
+    nuages_pct: r0(moy(v("cloud_cover"))),
+    precip_mm: r1(somme(precip)),
+    neige_cm: r1(somme(neige)),
+    vent_crete_kmh: r0(max(crete)),
+    rafales_kmh: r0(max(v("wind_gusts_10m"))),
+    ...limites(isos, precip),
+  };
+}
+
+// Renvoie [point][jour] -> { nom du modèle : résumé } ; modeles vide = choix automatique d'Open-Meteo (clé "")
+async function openMeteo(points, jours, modeles = []) {
   const key = process.env.OPENMETEO_API_KEY;
   const base = key ? "https://customer-api.open-meteo.com/v1/forecast" : "https://api.open-meteo.com/v1/forecast";
   const q = new URLSearchParams({
@@ -90,28 +181,13 @@ async function openMeteo(points, jours) {
     start_date: jours[0],
     end_date: jours[jours.length - 1],
   });
+  if (modeles.length) q.set("models", modeles.map((m) => MODELES[m]).join(","));
   if (key) q.set("apikey", key);
   let j = await fetchJSON(`${base}?${q}`, { essais: key ? 3 : 2 });
   if (!Array.isArray(j)) j = [j];
-  return j.map((loc) => {
-    const H = loc.hourly;
-    return jours.map((jour) => {
-      const idx = H.time.map((t, i) => [t, i]).filter(([t]) => t.startsWith(jour) && +t.slice(11, 13) >= HEURES[0] && +t.slice(11, 13) <= HEURES[1]).map(([, i]) => i);
-      const v = (n) => idx.map((i) => H[n][i]).filter((x) => x != null);
-      const crete = v("wind_speed_700hPa").length ? v("wind_speed_700hPa") : v("wind_speed_10m");
-      return {
-        jour,
-        t_min: r0(min(v("temperature_2m"))),
-        t_max: r0(max(v("temperature_2m"))),
-        nuages_pct: r0(moy(v("cloud_cover"))),
-        precip_mm: r1(somme(v("precipitation"))),
-        neige_cm: r1(somme(v("snowfall"))),
-        vent_crete_kmh: r0(max(crete)),
-        rafales_kmh: r0(max(v("wind_gusts_10m"))),
-        iso0_m: r0(moy(v("freezing_level_height"))),
-      };
-    });
-  });
+  return j.map((loc, i) =>
+    jours.map((jour) => Object.fromEntries((modeles.length ? modeles : [""]).map((m) => [m, resumeJour(loc.hourly, m && `_${MODELES[m]}`, points[i].alt, jour)])))
+  );
 }
 
 // --- MET Norway : un appel par point, sans clé (ECMWF ~9 km dans les Alpes) ---
@@ -128,6 +204,8 @@ async function metNo(p, jours) {
     const T = s.map((x) => x.i.air_temperature).filter((x) => x != null);
     const precip = somme(s.map((x) => x.p1 ?? x.p6 ?? 0));
     const tm = moy(T);
+    // Sans niveaux de pression : gradient standard 6,5 °C/km depuis l'altitude du point
+    const isos = s.map((x) => (x.i.air_temperature == null ? null : p.alt + x.i.air_temperature / 0.0065));
     return {
       jour,
       t_min: r0(min(T)),
@@ -137,7 +215,7 @@ async function metNo(p, jours) {
       neige_cm: tm != null && tm < 1 ? r1(precip) : 0, // ~1 cm par mm sous 1 °C
       vent_crete_kmh: r0(max(s.map((x) => x.i.wind_speed * 3.6).filter((x) => !isNaN(x)))),
       rafales_kmh: r0(max(s.map((x) => (x.i.wind_speed_of_gust ?? NaN) * 3.6).filter((x) => !isNaN(x)))),
-      iso0_m: tm == null ? null : r0(p.alt + tm / 0.0065), // gradient standard 6,5 °C/km
+      ...limites(isos, s.map((x) => x.p1 ?? x.p6 ?? 0)),
     };
   });
 }
@@ -152,30 +230,63 @@ export function niveauMeteo(d) {
 }
 
 export function ligneMeteo(d) {
-  if (d.t_min == null) return "pas de prévision pour ce jour";
-  const ciel = d.precip_mm >= 1 ? (d.neige_cm >= 1 ? `neige ${d.neige_cm} cm` : `pluie ${d.precip_mm} mm`) : d.nuages_pct >= 70 ? "couvert" : d.nuages_pct >= 30 ? "nuageux" : "beau";
-  return `${ciel}, vent crête ${d.vent_crete_kmh ?? "?"} km/h${d.rafales_kmh != null ? ` (rafales ${d.rafales_kmh})` : ""}, iso 0 °C ${d.iso0_m ?? "?"} m, T ${d.t_min}/${d.t_max} °C`;
+  if (d.t_min == null) return d.hors_portee ? "hors portée du modèle" : "pas de prévision pour ce jour";
+  const pluie = r1(d.precip_mm - d.neige_cm); // 1 cm compté par mm tombé en neige
+  const ciel = d.precip_mm >= 1 ? [d.neige_cm >= 1 && `neige ${d.neige_cm} cm`, (d.neige_cm < 1 || pluie >= 1) && `pluie ${d.neige_cm < 1 ? d.precip_mm : pluie} mm`].filter(Boolean).join(" + ") : d.nuages_pct >= 70 ? "couvert" : d.nuages_pct >= 30 ? "nuageux" : "beau";
+  const [a, b] = [d.pluie_neige_min_m, d.pluie_neige_max_m];
+  const lpn = b == null ? "" : `, pluie-neige ~${b - a >= 200 ? `${a}-${b}` : r50((a + b) / 2)} m`;
+  return `${ciel}, vent crête ${d.vent_crete_kmh ?? "?"} km/h${d.rafales_kmh != null ? ` (rafales ${d.rafales_kmh})` : ""}, iso 0 °C ${d.iso0_m ?? "?"} m${lpn}, T ${d.t_min}/${d.t_max} °C`;
 }
 
+const RANG = { ok: 0, moyen: 1, eleve: 2 };
+// Seuils au-delà desquels les modèles sont signalés en désaccord : [champ, libellé, unité, seuil]
+const SEUILS_ECART = [["precip_mm", "précip.", "mm", 5], ["vent_crete_kmh", "vent crête", "km/h", 20], ["iso0_m", "iso 0 °C", "m", 300]];
+
+// Croise les modèles d'un jour : niveau le plus pessimiste, et écarts notables
+export function synthese(parModele) {
+  const dispo = Object.values(parModele).filter((d) => d.t_min != null);
+  if (!dispo.length) return { niveau_meteo: null, modeles: 0, ecarts: [] };
+  const ecarts = SEUILS_ECART.flatMap(([k, nom, unite, seuil]) => {
+    const v = dispo.map((d) => d[k]).filter((x) => x != null);
+    return v.length > 1 && max(v) - min(v) > seuil ? [`${nom} ${min(v)} à ${max(v)} ${unite}`] : [];
+  });
+  const niveau = dispo.map(niveauMeteo).sort((a, b) => RANG[b] - RANG[a])[0];
+  return { niveau_meteo: niveau, modeles: dispo.length, ecarts };
+}
+
+const decrire = (d) => ({ ...d, niveau_meteo: niveauMeteo(d), meteo: ligneMeteo(d) });
+
 // points : [{nom, lat, lon, alt}], jours : ["AAAA-MM-JJ", ...]
-export async function previsions(points, jours) {
-  const key = hash(JSON.stringify([points.map((p) => [p.lat, p.lon, p.alt]), jours, !!process.env.OPENMETEO_API_KEY]));
+// comparer : AROME, ICON et ECMWF côte à côte, dans le même appel ; chaque jour porte alors { modeles, synthese }
+export async function previsions(points, jours, { comparer = false } = {}) {
+  const key = hash(JSON.stringify(["v2", comparer, points.map((p) => [p.lat, p.lon, p.alt]), jours, !!process.env.OPENMETEO_API_KEY]));
   const c = cacheGet(key);
   if (c) return { ...c, cache: true };
-  let source, parPoint, erreurOM;
+  let source, parPoint, echecOM;
   try {
-    parPoint = await openMeteo(points, jours);
+    parPoint = await openMeteo(points, jours, comparer ? Object.keys(MODELES) : []);
+    if (!comparer) parPoint = parPoint.map((js) => js.map((d) => d[""]));
     source = process.env.OPENMETEO_API_KEY ? "Open-Meteo (clé)" : "Open-Meteo";
   } catch (e) {
-    erreurOM = e.message;
+    echecOM = e;
     parPoint = [];
-    for (const p of points) parPoint.push(await metNo(p, jours));
+    try {
+      for (const p of points) {
+        const js = await metNo(p, jours);
+        parPoint.push(comparer ? js.map((d) => ({ "MET Norway": d })) : js);
+      }
+    } catch (e2) {
+      const aide = e.reseau && e2.reseau ? " Vérifie l'accès réseau de l'environnement cloud (voir README)." : "";
+      throw new Error(`Aucune source de prévision. Open-Meteo : ${e.message} ; MET Norway : ${e2.message}.${aide}`);
+    }
     source = "MET Norway (secours)";
   }
   const res = {
     source,
-    erreur_open_meteo: erreurOM,
-    points: points.map((p, i) => ({ ...p, jours: parPoint[i].map((d) => ({ ...d, niveau_meteo: niveauMeteo(d), meteo: ligneMeteo(d) })) })),
+    erreur_open_meteo: echecOM?.message,
+    points: points.map((p, i) => ({ ...p, jours: parPoint[i].map((d, k) =>
+      comparer ? { jour: jours[k], synthese: synthese(d), modeles: Object.fromEntries(Object.entries(d).map(([m, x]) => [m, decrire(x)])) } : decrire(d)
+    ) })),
   };
   cacheSet(key, res);
   return res;
