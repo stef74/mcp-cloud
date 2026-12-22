@@ -20,9 +20,14 @@ Prévision : `meteo_prevision` (Open-Meteo ; secours : fichiers publics AWS, pui
   - Moyens et mondiaux : ICON-EU, ECMWF IFS, UKMO, ARPEGE, ICON, GFS, GRAPES, GEM, AIFS (IA), AIGFS (IA), GSM (7 à 55 km, 4 à 15 jours).
   - Limites : les modèles de plus de 10 km lissent le relief et sous-estiment souvent la neige en montagne ; ICON compte jusqu'à six versions dans la médiane ; ICON-CH1 et CH2 ne donnent pas le vent à 700 hPa.
 
+Neige réelle : `neige_reelle`, massifs des Alpes. Croise trois sources et signale les écarts :
+- hauteurs mesurées par les stations proches et les Nivôse (environ 4 jours d'historique horaire, pics aberrants écartés) ;
+- sorties récentes de [Skitour](https://skitour.fr) (variable `SKITOUR_CLE`) et [camptocamp](https://www.camptocamp.org) (sans clé, CC BY-SA) : chaussage, note du ski, signes d'avalanche, neige tombée depuis la sortie ;
+- enneigement du BERA. Aucun nom de pratiquant n'est renvoyé. Une source en panne est signalée, les autres sont rendues.
+
 Bulletins rédigés (sans clé) :
 - `meteo_bulletins_texte` : derniers bulletins de [Skipass](https://www.skipass.com/news/_bulletin-neige/) (titre, date, accroche, lien) et court extrait par zone. L'article n'est ni lu ni recopié. Cache disque de 3 h ; si le site ne répond pas, la dernière copie est renvoyée et signalée. wepowder n'est pas inclus : le site bloque les accès automatisés (défi Cloudflare).
 
 Clé : sur https://portail-api.meteofrance.fr (abonnement à l'API « Bulletins Neige et Avalanches »), menu Mes API > Générer token, copier l'**Application ID**. Dans le cloud, le mettre dans la variable `METEOFRANCE_APPLICATION_ID` de l'environnement. Pour un essai sur un ordinateur, lancer `scripts/set-cle.sh` (saisie masquée, écrit la même variable dans `.env`). Les jetons sont alors renouvelés automatiquement. Une clé API (`scripts/set-cle.sh --api-key`) expire, elle, à la date choisie. Le `.env` est relu à chaque appel : pas besoin de redémarrer le serveur.
 
-Tests : `node test/handshake.mjs` (BERA), `node test/obs-vigilance.mjs` (observations et vigilance), `node test/meteo.mjs` (prévision en direct), `node test/meteo-modeles.mjs`, `node test/meteo-repli.mjs` et `node test/modeles.mjs` (prévision, sans réseau ; `--direct` pour comparer `modeles.js` à l'API), `node test/bulletins.mjs` (bulletins rédigés ; `--direct` pour interroger Skipass), `node test/eaws.mjs` (Italie, sans réseau ; `--live` ajoute l'appel réel)
+Tests : `node test/handshake.mjs` (BERA), `node test/obs-vigilance.mjs` (observations et vigilance), `node test/meteo.mjs` (prévision en direct), `node test/meteo-modeles.mjs`, `node test/meteo-repli.mjs` et `node test/modeles.mjs` (prévision, sans réseau ; `--direct` pour comparer `modeles.js` à l'API), `node test/bulletins.mjs` (bulletins rédigés ; `--direct` pour interroger Skipass), `node test/neige.mjs` (neige réelle, sans réseau ; `--direct` pour un appel réel), `node test/eaws.mjs` (Italie, sans réseau ; `--live` ajoute l'appel réel)

@@ -12,6 +12,7 @@ import { previsions, texteModeles, POINTS_MASSIFS } from "./meteo.js";
 import { CATALOGUE } from "./modeles.js";
 import { bulletins, formatBulletins, ZONES } from "./bulletins.js";
 import { REGIONS_IT, trouverSecteur, bulletinsItalie, formatItalie, tableauItalie } from "./eaws.js";
+import { neigeReelle, formatNeige } from "./neige.js";
 
 const ok = (t) => ({ content: [{ type: "text", text: t }] });
 const ko = (e) => ({ content: [{ type: "text", text: `Erreur : ${e.message}` }], isError: true });
@@ -272,6 +273,30 @@ server.registerTool(
     try {
       const r = await bulletins({ zone, max });
       return ok(format === "json" ? JSON.stringify(r, null, 2) : formatBulletins(r));
+    } catch (e) {
+      return ko(e);
+    }
+  }
+);
+
+// --- Neige réelle : mesures x sorties ---
+server.registerTool(
+  "neige_reelle",
+  {
+    title: "Neige réelle d'un massif",
+    description:
+      "Croise, pour un massif des Alpes, la neige mesurée (stations proches et Nivôse), les sorties récentes de Skitour et camptocamp (altitude de chaussage, note du ski, signes d'avalanche) et l'enneigement du BERA. Signale les écarts : neige tombée depuis chaque sortie, chaussage des skieurs plus haut que la limite du BERA, hauteur mesurée loin de celle annoncée. À utiliser pour « où en est la neige », « on chausse à quelle altitude ». Ne remplace pas le BERA.",
+    inputSchema: {
+      massif: z.union([z.string(), z.number()]).describe("Nom ou identifiant BERA, ex. « Aravis », « Beaufortain » (Alpes seulement)"),
+      jours: z.number().int().min(1).max(21).default(7).describe("Ancienneté maximale des sorties, en jours ; les mesures horaires ne remontent qu'à 4 jours environ"),
+      max: z.number().int().min(1).max(40).default(15).describe("Nombre de sorties détaillées"),
+      format: z.enum(["texte", "json"]).default("texte"),
+    },
+  },
+  async ({ massif, jours, max, format }) => {
+    try {
+      const r = await neigeReelle(massif, { jours, max });
+      return ok(format === "json" ? JSON.stringify(r, null, 2) : formatNeige(r));
     } catch (e) {
       return ko(e);
     }
