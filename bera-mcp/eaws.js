@@ -4,7 +4,8 @@
 import { norm } from "./massifs.js";
 import { NIVEAUX } from "./bra.js";
 
-const BASE = "https://bollettini.aineva.it/albina_files";
+// Mêmes fichiers sur les deux adresses d'AINEVA ; la première coupe parfois la connexion (vu le 2026-12-22)
+const BASES = ["https://bollettini.aineva.it/albina_files", "https://bollettini-fr.aineva.it/albina_files"];
 const PAGE = "https://bollettini-fr.aineva.it/bulletin";
 const LICENCE = "CC BY 4.0";
 
@@ -162,11 +163,14 @@ const cache = new Map(); // url -> {t, v}
 export async function bulletinsItalie(region, date) {
   const { code, nom } = REGIONS_IT[region];
   if (date && !/^\d{4}-\d\d-\d\d$/.test(date)) throw new Error("Date attendue au format AAAA-MM-JJ.");
-  const url = date ? `${BASE}/${date}/${date}_${code}_fr_CAAMLv6.json` : `${BASE}/latest/${code}_fr_CAAMLv6.json`;
+  const url = date ? `${date}/${date}_${code}_fr_CAAMLv6.json` : `latest/${code}_fr_CAAMLv6.json`;
   const c = cache.get(url);
   let brut = c && Date.now() - c.t < 15 * 60 * 1000 ? c.v : null;
   if (!brut) {
-    const res = await fetch(url, { headers: { accept: "application/json", "User-Agent": "bera-mcp/1.0" }, signal: AbortSignal.timeout(20000) });
+    const lire = (base) => fetch(`${base}/${url}`, { headers: { accept: "application/json", "User-Agent": "bera-mcp/1.0" }, signal: AbortSignal.timeout(8000) });
+    // La première adresse qui répond, trois essais
+    const essai = () => Promise.any(BASES.map(lire)).catch((e) => { throw new Error(`Bulletin ${nom} : aucune réponse d'AINEVA (${e.errors?.[0]?.message || e.message})`); });
+    const res = await essai().catch(essai).catch(essai);
     if (res.status === 404) throw new Error(`Pas de bulletin ${nom}${date ? ` pour le ${date} (pas encore publié, ou hors saison ; parution la veille vers 17 h)` : " (hors saison ?)"}.`);
     if (!res.ok) throw new Error(`Bulletin ${nom} : HTTP ${res.status}`);
     brut = (await res.json()).bulletins;
