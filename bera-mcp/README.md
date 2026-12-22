@@ -13,6 +13,9 @@ Prévision : `meteo_prevision` (Open-Meteo, secours MET Norway), massifs des Alp
 - `comparer: true` : AROME, ICON et ECMWF côte à côte en un seul appel, avec les écarts et le niveau le plus pessimiste. « AROME » est prolongé par ARPEGE et s'arrête vers J+3 ; un jour couvert en partie est marqué « hors portée du modèle ».
 - Iso 0 °C recalculé depuis les niveaux de pression (850 à 600 hPa) ; limite pluie-neige = iso 0 °C - 300 m, un ordre de grandeur (200 à 400 m selon l'intensité). Neige estimée à 1 cm par mm au-dessus de cette limite.
 
+Bulletins rédigés (sans clé) :
+- `meteo_bulletins_texte` : derniers bulletins de [Skipass](https://www.skipass.com/news/_bulletin-neige/) (titre, date, accroche, lien) et court extrait par zone. L'article n'est ni lu ni recopié. Cache disque de 3 h ; si le site ne répond pas, la dernière copie est renvoyée et signalée. wepowder n'est pas inclus : le site bloque les accès automatisés (défi Cloudflare).
+
 Clé : sur https://portail-api.meteofrance.fr (abonnement à l'API « Bulletins Neige et Avalanches »), menu Mes API > Générer token, copier l'**Application ID** puis lancer `scripts/set-cle.sh` (saisie masquée, écrit `METEOFRANCE_APPLICATION_ID` dans `.env`). Les jetons sont alors renouvelés automatiquement. Une clé API (`scripts/set-cle.sh --api-key`) expire, elle, à la date choisie. Le `.env` est relu à chaque appel : pas besoin de redémarrer le serveur.
 
-Tests : `node test/handshake.mjs` (BERA), `node test/obs-vigilance.mjs` (observations et vigilance), `node test/meteo.mjs` (prévision en direct), `node test/meteo-modeles.mjs` et `node test/meteo-repli.mjs` (prévision, sans réseau)
+Tests : `node test/handshake.mjs` (BERA), `node test/obs-vigilance.mjs` (observations et vigilance), `node test/meteo.mjs` (prévision en direct), `node test/meteo-modeles.mjs` et `node test/meteo-repli.mjs` (prévision, sans réseau), `node test/bulletins.mjs` (bulletins rédigés ; `--direct` pour interroger Skipass)

@@ -4,7 +4,7 @@ Serveurs MCP montagne pour les sessions cloud de Claude Code (claude.ai/code) :
 
 | Serveur | Source | Clé |
 |---|---|---|
-| `bera` | `bera-mcp/` : BERA, observations des stations (Nivôse), vigilance Météo-France, prévision `meteo_prevision` (Open-Meteo, secours MET Norway) | `METEOFRANCE_APPLICATION_ID`, `OPENMETEO_API_KEY` (facultative) |
+| `bera` | `bera-mcp/` : BERA, observations des stations (Nivôse), vigilance Météo-France, prévision `meteo_prevision` (Open-Meteo, secours MET Norway), bulletins rédigés Skipass `meteo_bulletins_texte` | `METEOFRANCE_APPLICATION_ID`, `OPENMETEO_API_KEY` (facultative) |
 | `swiss-weather` | PyPI `swiss-weather-mcp` (MeteoSwiss) | aucune |
 | `swiss` | npm `mcp-swiss` (SLF, MétéoSuisse, CFF…) | aucune |
 

@@ -9,6 +9,7 @@ import { bulletin, resolveMassif } from "./api.js";
 import { choisirStations, series, dernierRelevé6m, resumeStation, texteResume, tableauHoraire } from "./obs.js";
 import { vigilance } from "./vigilance.js";
 import { previsions, POINTS_MASSIFS } from "./meteo.js";
+import { bulletins, formatBulletins, ZONES } from "./bulletins.js";
 
 const ok = (t) => ({ content: [{ type: "text", text: t }] });
 const ko = (e) => ({ content: [{ type: "text", text: `Erreur : ${e.message}` }], isError: true });
@@ -210,6 +211,29 @@ server.registerTool(
       lignes.push("", "| Lieu | Jour | Niveau | Météo (6 h-18 h) |", "|---|---|---|---|");
       for (const p of r.points) for (const d of p.jours) lignes.push(`| ${p.nom} (${p.alt} m) | ${d.jour} | ${d.niveau_meteo ?? "-"} | ${d.meteo} |`);
       return ok(lignes.join("\n"));
+    } catch (e) {
+      return ko(e);
+    }
+  }
+);
+
+// --- Bulletins rédigés ---
+server.registerTool(
+  "meteo_bulletins_texte",
+  {
+    title: "Bulletins météo ski rédigés",
+    description:
+      "Derniers bulletins météo neige rédigés par le prévisionniste de Skipass (environ deux par semaine en saison) : titre, date, accroche et lien, plus un court extrait pour une zone. Ne renvoie pas l'article : donner le lien pour la lecture complète. Résultat gardé 3 h en cache.",
+    inputSchema: {
+      zone: z.enum(Object.keys(ZONES)).default("alpes-nord").describe("Zone de l'extrait ; la liste des bulletins est commune à toutes"),
+      max: z.number().int().min(1).max(15).default(5).describe("Nombre de bulletins listés"),
+      format: z.enum(["texte", "json"]).default("texte"),
+    },
+  },
+  async ({ zone, max, format }) => {
+    try {
+      const r = await bulletins({ zone, max });
+      return ok(format === "json" ? JSON.stringify(r, null, 2) : formatBulletins(r));
     } catch (e) {
       return ko(e);
     }
