@@ -22,6 +22,12 @@ l'environnement intégré, qui bloque toutes les sources météo (`meteo_previsi
 
 Les serveurs s'installent au premier lancement (npm, pip/uvx) puis démarrent ; `.claude/settings.json` les approuve d'office.
 
+## Alerte poudreuse
+
+`node bera-mcp/scripts/alerte-poudreuse.mjs --etat etat.json` : 9 massifs autour d'Annecy, de demain à J+4. Affiche `RIEN`, ou le message quand
+la médiane des modèles donne au moins 20 cm en 24 h (vus par 60 % d'entre eux) avec 30 km/h de vent moyen au plus vers 3000 m et sans pluie.
+Chaque alerte rappelle le risque du BERA et n'est pas répétée (état dans `etat.json.nouveau`, à renommer après envoi). Seuils : `SEUILS` dans `bera-mcp/poudreuse.js`.
+
 ## Mise à jour du BERA
 
 La référence est ce dépôt, branche `main`. Toute modification passe par une pull request ; rien n'est à copier depuis un ordinateur.
