@@ -1,10 +1,12 @@
 // Prévisions météo montagne pour la routine : un appel groupé, cache disque, relance sur 429,
 // secours MET Norway. Open-Meteo depuis le cloud partage son IP avec d'autres : sans clé il
-// renvoie souvent 429, d'où OPENMETEO_API_KEY (customer-api) ou le repli sur api.met.no.
+// renvoie souvent 429, d'où OPENMETEO_API_KEY (customer-api), le repli sur les fichiers publics AWS
+// (modeles.js, sans quota), puis sur api.met.no.
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
+import { lireModele, CATALOGUE, ATTRIBUTION } from "./modeles.js";
 
 // Point représentatif (crête typique ski de rando) par massif BERA (vérifié dans les
 // périmètres de l'API DPBRA ; Andorre n'y figure pas)
@@ -150,7 +152,8 @@ function resumeJour(H, suffixe, alt, jour) {
   // Échéance non couverte, même en partie : un cumul tronqué passerait pour du temps sec
   if (!idx.length || v("temperature_2m").length < idx.length || v("precipitation").length < idx.length) return { jour, t_min: null, hors_portee: true };
   const niveaux = NIVEAUX_HPA.map((l) => [l, col(`temperature_${l}hPa`), col(`geopotential_height_${l}hPa`)]);
-  const isos = idx.map((_, k) => iso0(Object.fromEntries(niveaux.map(([l, T]) => [l, T[k]])), Object.fromEntries(niveaux.map(([l, , Z]) => [l, Z[k]]))));
+  const zero = col("freezing_level_height"); // seulement pour les modèles sans niveaux de pression (ICON-CH1 et CH2)
+  const isos = idx.map((_, k) => iso0(Object.fromEntries(niveaux.map(([l, T]) => [l, T[k]])), Object.fromEntries(niveaux.map(([l, , Z]) => [l, Z[k]]))) ?? zero[k]);
   const precip = col("precipitation"), T2 = col("temperature_2m");
   // ~1 cm par mm quand le point est au-dessus de la limite pluie-neige (snowfall n'est pas fiable près de 0 °C)
   const neige = precip.filter((_, k) => (isos[k] != null ? alt >= isos[k] - ECART_PLUIE_NEIGE : T2[k] < 1));
@@ -188,6 +191,51 @@ async function openMeteo(points, jours, modeles = []) {
   return j.map((loc, i) =>
     jours.map((jour) => Object.fromEntries((modeles.length ? modeles : [""]).map((m) => [m, resumeJour(loc.hourly, m && `_${MODELES[m]}`, points[i].alt, jour)])))
   );
+}
+
+// --- Fichiers publics AWS : mêmes données que l'API, sans quota, un modèle à la fois ---
+// Heures (en s) des créneaux demandés, et leur écriture locale au format de l'API
+function creneaux(jours) {
+  const out = [];
+  for (const j of jours) for (let t = Date.parse(`${j}T00:00Z`) / 1000 - 7200, i = 0; i < 28; i++, t += 3600) {
+    const p = paris(new Date(t * 1000));
+    if (p.jour === j && p.h >= HEURES[0] && p.h <= HEURES[1]) out.push([t, `${j}T${String(p.h).padStart(2, "0")}:00`]);
+  }
+  return out;
+}
+
+// Renvoie { res : [point][jour] -> { id : résumé }, erreurs : { id : message } } ; un modèle sans donnée pour un jour en est absent
+async function modelesAWS(points, jours, ids) {
+  const h = creneaux(jours);
+  const res = points.map(() => jours.map(() => ({})));
+  const erreurs = {};
+  await Promise.all(ids.map(async (id) => {
+    try {
+      const m = await lireModele(id, points, h.map(([t]) => t));
+      m.points.forEach((H, i) => H && jours.forEach((jour, k) => {
+        const d = resumeJour({ time: h.map(([, t]) => t), ...H }, "", points[i].alt, jour);
+        if (!d.hors_portee) res[i][k][id] = d;
+      }));
+    } catch (e) {
+      erreurs[id] = e.message;
+    }
+  }));
+  if (Object.keys(erreurs).length === ids.length) throw new Error(`fichiers AWS : ${Object.values(erreurs)[0]}`);
+  // Ordre du catalogue, du plus fin au plus grossier
+  return { res: res.map((js) => js.map((d) => Object.fromEntries(ids.filter((id) => d[id]).map((id) => [id, d[id]])))), erreurs };
+}
+
+// Équivalents des modèles de l'API : le plus fin disponible chaque jour
+const CHAINES = { AROME: ["arome", "arpege"], ICON: ["icon_d2", "icon_eu", "icon"], ECMWF: ["ecmwf"] };
+async function secoursAWS(points, jours, comparer) {
+  const noms = comparer ? Object.keys(CHAINES) : ["ICON"];
+  const { res } = await modelesAWS(points, jours, noms.flatMap((n) => CHAINES[n]));
+  const out = res.map((js) => js.map((d, k) => {
+    const x = Object.fromEntries(noms.map((n) => [n, d[CHAINES[n].find((id) => d[id])] ?? { jour: jours[k], t_min: null, hors_portee: true }]));
+    return comparer ? x : x.ICON;
+  }));
+  if (out.every((js) => js.every((d) => (comparer ? Object.values(d) : [d]).every((x) => x.hors_portee)))) throw new Error("fichiers AWS : aucune donnée pour ces jours");
+  return out;
 }
 
 // --- MET Norway : un appel par point, sans clé (ECMWF ~9 km dans les Alpes) ---
@@ -254,12 +302,39 @@ export function synthese(parModele) {
   return { niveau_meteo: niveau, modeles: dispo.length, ecarts };
 }
 
+// Beaucoup de modèles : la médiane fait foi, l'étendue dit la confiance
+const mediane = (a) => {
+  const v = [...a].sort((x, y) => x - y), n = v.length >> 1;
+  return v.length ? (v.length % 2 ? v[n] : (v[n - 1] + v[n]) / 2) : null;
+};
+const CHAMPS = ["t_min", "t_max", "nuages_pct", "precip_mm", "neige_cm", "vent_crete_kmh", "rafales_kmh", "iso0_m", "pluie_neige_min_m", "pluie_neige_max_m"];
+export function consensus(parModele) {
+  const dispo = Object.values(parModele).filter((d) => d.t_min != null);
+  if (!dispo.length) return { modeles: 0, niveau_meteo: null };
+  const val = (k) => dispo.map((d) => d[k]).filter((x) => x != null);
+  const arrondi = (k, x) => (/_m$/.test(k) ? r50(x) : /_(mm|cm)$/.test(k) ? r1(x) : r0(x));
+  const med = Object.fromEntries(CHAMPS.map((k) => [k, val(k).length ? arrondi(k, mediane(val(k))) : null]));
+  med.neige_cm = Math.min(med.neige_cm, med.precip_mm);
+  const niveaux = dispo.map(niveauMeteo);
+  return {
+    modeles: dispo.length,
+    niveau_meteo: niveauMeteo(med),
+    meteo: ligneMeteo(med),
+    mediane: med,
+    etendue: Object.fromEntries(CHAMPS.filter((k) => val(k).length).map((k) => [k, [min(val(k)), max(val(k))]])),
+    neige_5cm: dispo.filter((d) => d.neige_cm >= 5).length,
+    niveau_eleve: niveaux.filter((n) => n === "eleve").length,
+  };
+}
+
 const decrire = (d) => ({ ...d, niveau_meteo: niveauMeteo(d), meteo: ligneMeteo(d) });
 
 // points : [{nom, lat, lon, alt}], jours : ["AAAA-MM-JJ", ...]
 // comparer : AROME, ICON et ECMWF côte à côte, dans le même appel ; chaque jour porte alors { modeles, synthese }
-export async function previsions(points, jours, { comparer = false } = {}) {
-  const key = hash(JSON.stringify(["v2", comparer, points.map((p) => [p.lat, p.lon, p.alt]), jours, !!process.env.OPENMETEO_API_KEY]));
+// modeles : identifiants de CATALOGUE, lus sur AWS sans passer par l'API ; chaque jour porte { modeles, consensus }
+export async function previsions(points, jours, { comparer = false, modeles } = {}) {
+  if (modeles?.length) return previsionsModeles(points, jours, modeles);
+  const key = hash(JSON.stringify(["v3", comparer, points.map((p) => [p.lat, p.lon, p.alt]), jours, !!process.env.OPENMETEO_API_KEY]));
   const c = cacheGet(key);
   if (c) return { ...c, cache: true };
   let source, parPoint, echecOM;
@@ -269,17 +344,22 @@ export async function previsions(points, jours, { comparer = false } = {}) {
     source = process.env.OPENMETEO_API_KEY ? "Open-Meteo (clé)" : "Open-Meteo";
   } catch (e) {
     echecOM = e;
-    parPoint = [];
     try {
-      for (const p of points) {
-        const js = await metNo(p, jours);
-        parPoint.push(comparer ? js.map((d) => ({ "MET Norway": d })) : js);
+      parPoint = await secoursAWS(points, jours, comparer);
+      source = `${ATTRIBUTION} (secours)`;
+    } catch (e1) {
+      parPoint = [];
+      try {
+        for (const p of points) {
+          const js = await metNo(p, jours);
+          parPoint.push(comparer ? js.map((d) => ({ "MET Norway": d })) : js);
+        }
+      } catch (e2) {
+        const aide = e.reseau && e2.reseau ? " Vérifie l'accès réseau de l'environnement cloud (voir README)." : "";
+        throw new Error(`Aucune source de prévision. Open-Meteo : ${e.message} ; ${e1.message} ; MET Norway : ${e2.message}.${aide}`);
       }
-    } catch (e2) {
-      const aide = e.reseau && e2.reseau ? " Vérifie l'accès réseau de l'environnement cloud (voir README)." : "";
-      throw new Error(`Aucune source de prévision. Open-Meteo : ${e.message} ; MET Norway : ${e2.message}.${aide}`);
+      source = "MET Norway (secours)";
     }
-    source = "MET Norway (secours)";
   }
   const res = {
     source,
@@ -290,4 +370,50 @@ export async function previsions(points, jours, { comparer = false } = {}) {
   };
   cacheSet(key, res);
   return res;
+}
+
+async function previsionsModeles(points, jours, ids) {
+  ids = Object.keys(CATALOGUE).filter((id) => ids.includes(id)); // sans doublon, dans l'ordre du catalogue
+  const key = hash(JSON.stringify(["modeles1", ids, points.map((p) => [p.lat, p.lon, p.alt]), jours]));
+  const c = cacheGet(key);
+  if (c) return { ...c, points: c.points.map((x, i) => ({ ...x, nom: points[i].nom })), cache: true };
+  const { res, erreurs } = await modelesAWS(points, jours, ids);
+  const r = {
+    source: ATTRIBUTION,
+    erreurs,
+    points: points.map((p, i) => ({ ...p, jours: jours.map((jour, k) => ({
+      jour,
+      consensus: consensus(res[i][k]),
+      modeles: Object.fromEntries(Object.entries(res[i][k]).map(([id, d]) => [id, decrire(d)])),
+    })) })),
+  };
+  // Un modèle en panne passagère ne doit pas manquer pendant 3 h
+  if (!Object.keys(erreurs).length) cacheSet(key, r);
+  return r;
+}
+
+// Texte : le consensus par lieu et par jour ; le détail par modèle seulement s'il reste court
+const DETAIL_MAX = 4;
+export function texteModeles(r) {
+  const cas = r.points.flatMap((p) => p.jours.map((d) => [`${p.nom} (${p.alt} m) | ${d.jour}`, d]));
+  const e = (d, k, u) => (d.consensus.etendue?.[k] ? `${d.consensus.etendue[k].join(" à ")} ${u}` : "-");
+  const L = [
+    `Source : ${r.source}${r.cache ? " (cache)" : ""}`,
+    "Médiane des modèles (6 h-18 h), puis étendue du plus bas au plus haut.",
+    "",
+    "| Lieu | Jour | Modèles | Niveau | Médiane | Neige | Vent crête | Iso 0 °C | Neige ≥ 5 cm |",
+    "|---|---|---|---|---|---|---|---|---|",
+    ...cas.map(([lieu, d]) => {
+      const c = d.consensus;
+      if (!c.modeles) return `| ${lieu} | 0 | - | aucun modèle à cette échéance | | | | |`;
+      return `| ${lieu} | ${c.modeles} | ${c.niveau_meteo} | ${c.meteo} | ${e(d, "neige_cm", "cm")} | ${e(d, "vent_crete_kmh", "km/h")} | ${e(d, "iso0_m", "m")} | ${c.neige_5cm}/${c.modeles} |`;
+    }),
+  ];
+  if (cas.length <= DETAIL_MAX) {
+    L.push("", "| Lieu | Jour | Modèle | Niveau | Météo |", "|---|---|---|---|---|");
+    for (const [lieu, d] of cas) for (const [id, x] of Object.entries(d.modeles)) L.push(`| ${lieu} | ${CATALOGUE[id].nom}, ${CATALOGUE[id].org} (${String(CATALOGUE[id].km).replace(".", ",")} km) | ${x.niveau_meteo} | ${x.meteo} |`);
+  } else L.push("", `Détail par modèle : ${DETAIL_MAX} couples lieu-jour au plus, ou format json.`);
+  const ko = Object.entries(r.erreurs);
+  if (ko.length) L.push("", `Modèles indisponibles : ${ko.map(([id, m]) => `${CATALOGUE[id].nom} (${m.slice(0, 60)})`).join(", ")}`);
+  return L.join("\n");
 }
