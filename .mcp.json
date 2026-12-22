@@ -1,6 +1,7 @@
 {
   "mcpServers": {
     "bera": { "type": "stdio", "command": "bash", "args": ["scripts/start-bera.sh"] },
+    "skitour": { "type": "stdio", "command": "bash", "args": ["scripts/start-skitour.sh"] },
     "swiss-weather": { "type": "stdio", "command": "bash", "args": ["scripts/start-swiss-weather.sh"] },
     "swiss": { "type": "stdio", "command": "npx", "args": ["-y", "mcp-swiss", "--modules", "weather,avalanche,hiking,earthquakes,dams,snow,pollen,transport"] }
   }
