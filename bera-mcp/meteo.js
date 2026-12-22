@@ -53,7 +53,15 @@ async function fetchJSON(url, { essais = 3, ecart = 1000 } = {}) {
     const attente = dernier + ecart - Date.now();
     if (attente > 0) await new Promise((r) => setTimeout(r, attente));
     dernier = Date.now();
-    const res = await fetch(url, { headers: { "User-Agent": UA, accept: "application/json" } });
+    let res;
+    try {
+      res = await fetch(url, { headers: { "User-Agent": UA, accept: "application/json" } });
+    } catch (e) {
+      // Pas de réponse HTTP : réseau coupé, ou hôte refusé par le proxy du cloud
+      const err = new Error(`${new URL(url).hostname} injoignable (${e.cause?.code || e.message})`, { cause: e });
+      err.reseau = true;
+      throw err;
+    }
     if (res.ok) return res.json();
     const txt = (await res.text()).slice(0, 200);
     if ((res.status !== 429 && res.status < 500) || /daily/i.test(txt)) throw new Error(`HTTP ${res.status} ${txt}`);
@@ -162,19 +170,24 @@ export async function previsions(points, jours) {
   const key = hash(JSON.stringify([points.map((p) => [p.lat, p.lon, p.alt]), jours, !!process.env.OPENMETEO_API_KEY]));
   const c = cacheGet(key);
   if (c) return { ...c, cache: true };
-  let source, parPoint, erreurOM;
+  let source, parPoint, echecOM;
   try {
     parPoint = await openMeteo(points, jours);
     source = process.env.OPENMETEO_API_KEY ? "Open-Meteo (clé)" : "Open-Meteo";
   } catch (e) {
-    erreurOM = e.message;
+    echecOM = e;
     parPoint = [];
-    for (const p of points) parPoint.push(await metNo(p, jours));
+    try {
+      for (const p of points) parPoint.push(await metNo(p, jours));
+    } catch (e2) {
+      const aide = e.reseau && e2.reseau ? " Vérifie l'accès réseau de l'environnement cloud (voir README)." : "";
+      throw new Error(`Aucune source de prévision. Open-Meteo : ${e.message} ; MET Norway : ${e2.message}.${aide}`);
+    }
     source = "MET Norway (secours)";
   }
   const res = {
     source,
-    erreur_open_meteo: erreurOM,
+    erreur_open_meteo: echecOM?.message,
     points: points.map((p, i) => ({ ...p, jours: parPoint[i].map((d) => ({ ...d, niveau_meteo: niveauMeteo(d), meteo: ligneMeteo(d) })) })),
   };
   cacheSet(key, res);
