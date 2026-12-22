@@ -15,6 +15,9 @@ Serveurs MCP montagne pour les sessions cloud de Claude Code (claude.ai/code) :
 - **Accès réseau** : « Complet », ou « Personnalisé » avec au moins
   `public-api.meteofrance.fr`, `portail-api.meteofrance.fr`, `*.meteoswiss.ch`, `*.admin.ch`, `*.geo.admin.ch`, `*.slf.ch`, `*.opendata.swiss`, `transport.opendata.ch`, `api.open-meteo.com`, `customer-api.open-meteo.com`, `api.met.no`.
 
+Dans un projet claude.ai, choisis cet environnement dans les réglages du projet : sans choix, les sessions tournent sur
+l'environnement intégré, qui bloque toutes les sources météo (`meteo_prevision` répond alors « injoignable »).
+
 Les serveurs s'installent au premier lancement (npm, pip/uvx) puis démarrent ; `.claude/settings.json` les approuve d'office.
 
 ## Mise à jour du BERA

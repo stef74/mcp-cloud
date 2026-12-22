@@ -170,15 +170,16 @@ server.registerTool(
   {
     title: "Prévision météo montagne",
     description:
-      "Prévision par jour (créneau 6 h-18 h, heure de Paris) pour des massifs BERA des Alpes du Nord ou des points précis : ciel, précipitations, neige, vent en crête, rafales, iso 0 °C, températures, plus un niveau indicatif (ok / moyen / eleve) et une ligne prête pour la routine. Un seul appel groupé, résultat gardé 3 h en cache : appelle-le une fois avec tous les massifs et tous les jours au lieu d'un appel par sortie. Source Open-Meteo (AROME), secours MET Norway.",
+      "Prévision par jour (créneau 6 h-18 h, heure de Paris) pour des massifs BERA (Alpes du Nord, Alpes du Sud, Pyrénées) ou des points précis : ciel, précipitations, neige, vent en crête, rafales, iso 0 °C, limite pluie-neige, températures, plus un niveau indicatif (ok / moyen / eleve) et une ligne prête pour la routine. Un seul appel groupé, résultat gardé 3 h en cache : appelle-le une fois avec tous les massifs et tous les jours au lieu d'un appel par sortie. Avec comparer=true, AROME, ICON et ECMWF côte à côte dans la même réponse, avec leurs écarts et le niveau le plus pessimiste. Limite pluie-neige = iso 0 °C - 300 m, ordre de grandeur. Source Open-Meteo (choix automatique du modèle sans comparer : ICON dans les Alpes, AROME dans les Pyrénées), secours MET Norway.",
     inputSchema: {
-      massifs: z.array(z.union([z.string(), z.number()])).optional().describe("Noms ou identifiants BERA (Alpes du Nord)"),
+      massifs: z.array(z.union([z.string(), z.number()])).optional().describe("Noms ou identifiants BERA (hors Corse)"),
       points: z.array(z.object({ nom: z.string(), lat: z.number(), lon: z.number(), alt: z.number().describe("Altitude en m (crête visée)") })).optional().describe("Points précis, ex. hors France"),
       jours: z.array(z.string()).optional().describe("Dates AAAA-MM-JJ ; omis = aujourd'hui à J+4"),
+      comparer: z.boolean().default(false).describe("Compare AROME, ICON et ECMWF (un seul appel) ; AROME s'arrête vers J+3"),
       format: z.enum(["texte", "json"]).default("texte"),
     },
   },
-  async ({ massifs, points, jours, format }) => {
+  async ({ massifs, points, jours, comparer, format }) => {
     try {
       const pts = [
         ...(massifs || []).map((q) => {
@@ -191,9 +192,22 @@ server.registerTool(
       ];
       if (!pts.length) return ok("Indique au moins un massif ou un point.");
       const js = jours?.length ? [...jours].sort() : Array.from({ length: 5 }, (_, i) => new Date(Date.now() + i * 864e5).toLocaleDateString("fr-CA", { timeZone: "Europe/Paris" }));
-      const r = await previsions(pts, js);
+      const r = await previsions(pts, js, { comparer });
       if (format === "json") return ok(JSON.stringify(r, null, 2));
-      const lignes = [`Source : ${r.source}${r.cache ? " (cache)" : ""}${r.erreur_open_meteo ? ` — Open-Meteo indisponible : ${r.erreur_open_meteo.slice(0, 80)}` : ""}`, "", "| Lieu | Jour | Niveau | Météo (6 h-18 h) |", "|---|---|---|---|"];
+      const lignes = [`Source : ${r.source}${r.cache ? " (cache)" : ""}${r.erreur_open_meteo ? ` — Open-Meteo indisponible : ${r.erreur_open_meteo.slice(0, 80)}` : ""}`];
+      if (comparer) {
+        if (r.erreur_open_meteo) lignes.push("Comparaison impossible : un seul modèle disponible.");
+        lignes.push("", "| Lieu | Jour | Modèle | Niveau | Météo (6 h-18 h) |", "|---|---|---|---|---|");
+        for (const p of r.points)
+          for (const d of p.jours) {
+            const lieu = `${p.nom} (${p.alt} m) | ${d.jour}`;
+            for (const [m, x] of Object.entries(d.modeles)) lignes.push(`| ${lieu} | ${m} | ${x.niveau_meteo ?? "-"} | ${x.meteo} |`);
+            const s = d.synthese;
+            if (s.modeles > 1) lignes.push(`| ${lieu} | **Synthèse** | **${s.niveau_meteo}** | ${s.ecarts.length ? "écarts : " + s.ecarts.join(", ") : "modèles d'accord"} |`);
+          }
+        return ok(lignes.join("\n"));
+      }
+      lignes.push("", "| Lieu | Jour | Niveau | Météo (6 h-18 h) |", "|---|---|---|---|");
       for (const p of r.points) for (const d of p.jours) lignes.push(`| ${p.nom} (${p.alt} m) | ${d.jour} | ${d.niveau_meteo ?? "-"} | ${d.meteo} |`);
       return ok(lignes.join("\n"));
     } catch (e) {
