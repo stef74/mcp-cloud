@@ -15,9 +15,14 @@ Prévision : `meteo_prevision` (Open-Meteo, secours MET Norway), massifs des Alp
 - `comparer: true` : AROME, ICON et ECMWF côte à côte en un seul appel, avec les écarts et le niveau le plus pessimiste. « AROME » est prolongé par ARPEGE et s'arrête vers J+3 ; un jour couvert en partie est marqué « hors portée du modèle ».
 - Iso 0 °C recalculé depuis les niveaux de pression (850 à 600 hPa) ; limite pluie-neige = iso 0 °C - 300 m, un ordre de grandeur (200 à 400 m selon l'intensité). Neige estimée à 1 cm par mm au-dessus de cette limite.
 
+Neige réelle : `neige_reelle`, massifs des Alpes. Croise trois sources et signale les écarts :
+- hauteurs mesurées par les stations proches et les Nivôse (environ 4 jours d'historique horaire, pics aberrants écartés) ;
+- sorties récentes de [Skitour](https://skitour.fr) (variable `SKITOUR_CLE`) et [camptocamp](https://www.camptocamp.org) (sans clé, CC BY-SA) : chaussage, note du ski, signes d'avalanche, neige tombée depuis la sortie ;
+- enneigement du BERA. Aucun nom de pratiquant n'est renvoyé. Une source en panne est signalée, les autres sont rendues.
+
 Bulletins rédigés (sans clé) :
 - `meteo_bulletins_texte` : derniers bulletins de [Skipass](https://www.skipass.com/news/_bulletin-neige/) (titre, date, accroche, lien) et court extrait par zone. L'article n'est ni lu ni recopié. Cache disque de 3 h ; si le site ne répond pas, la dernière copie est renvoyée et signalée. wepowder n'est pas inclus : le site bloque les accès automatisés (défi Cloudflare).
 
 Clé : sur https://portail-api.meteofrance.fr (abonnement à l'API « Bulletins Neige et Avalanches »), menu Mes API > Générer token, copier l'**Application ID**. Dans le cloud, le mettre dans la variable `METEOFRANCE_APPLICATION_ID` de l'environnement. Pour un essai sur un ordinateur, lancer `scripts/set-cle.sh` (saisie masquée, écrit la même variable dans `.env`). Les jetons sont alors renouvelés automatiquement. Une clé API (`scripts/set-cle.sh --api-key`) expire, elle, à la date choisie. Le `.env` est relu à chaque appel : pas besoin de redémarrer le serveur.
 
-Tests : `node test/handshake.mjs` (BERA), `node test/obs-vigilance.mjs` (observations et vigilance), `node test/meteo.mjs` (prévision en direct), `node test/meteo-modeles.mjs` et `node test/meteo-repli.mjs` (prévision, sans réseau), `node test/bulletins.mjs` (bulletins rédigés ; `--direct` pour interroger Skipass), `node test/eaws.mjs` (Italie, sans réseau ; `--live` ajoute l'appel réel)
+Tests : `node test/handshake.mjs` (BERA), `node test/obs-vigilance.mjs` (observations et vigilance), `node test/meteo.mjs` (prévision en direct), `node test/meteo-modeles.mjs` et `node test/meteo-repli.mjs` (prévision, sans réseau), `node test/bulletins.mjs` (bulletins rédigés ; `--direct` pour interroger Skipass), `node test/neige.mjs` (neige réelle, sans réseau ; `--direct` pour un appel réel), `node test/eaws.mjs` (Italie, sans réseau ; `--live` ajoute l'appel réel)

@@ -11,7 +11,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 // sans redémarrer le serveur MCP. L'environnement du processus reste prioritaire.
 const envFile = join(HERE, ".env");
 const ENV_INIT = { ...process.env };
-function conf(name) {
+export function conf(name) {
   if (ENV_INIT[name]) return ENV_INIT[name];
   if (!existsSync(envFile)) return undefined;
   for (const line of readFileSync(envFile, "utf8").split("\n")) {
@@ -35,6 +35,17 @@ function expirationCle(key) {
 }
 
 let oauth = { token: null, exp: 0, appId: null };
+let demande = null; // demande de jeton en cours
+async function demanderJeton(appId) {
+  const res = await fetch(TOKEN_URL, {
+    method: "POST",
+    headers: { Authorization: `Basic ${appId}`, "Content-Type": "application/x-www-form-urlencoded" },
+    body: "grant_type=client_credentials",
+  });
+  if (!res.ok) throw new Error(`Jeton OAuth Météo-France refusé (${res.status})`);
+  const j = await res.json();
+  oauth = { token: j.access_token, exp: Date.now() + ((j.expires_in || 3600) - 60) * 1000, appId };
+}
 async function authHeaders() {
   // 1. Application ID (OAuth2) : jetons renouvelés automatiquement, n'expire pas
   const appId = conf("METEOFRANCE_APPLICATION_ID");
@@ -56,14 +67,9 @@ async function authHeaders() {
     return { apikey: key };
   }
   if (!oauth.token || Date.now() > oauth.exp || oauth.appId !== appId) {
-    const res = await fetch(TOKEN_URL, {
-      method: "POST",
-      headers: { Authorization: `Basic ${appId}`, "Content-Type": "application/x-www-form-urlencoded" },
-      body: "grant_type=client_credentials",
-    });
-    if (!res.ok) throw new Error(`Jeton OAuth Météo-France refusé (${res.status})`);
-    const j = await res.json();
-    oauth = { token: j.access_token, exp: Date.now() + ((j.expires_in || 3600) - 60) * 1000, appId };
+    // Une seule demande à la fois : des appels parallèles s'annuleraient leurs jetons (401)
+    demande ??= demanderJeton(appId).finally(() => (demande = null));
+    await demande;
   }
   return { Authorization: `Bearer ${oauth.token}` };
 }
