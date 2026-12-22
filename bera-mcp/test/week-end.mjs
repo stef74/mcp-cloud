@@ -1,6 +1,8 @@
 // Classement du week-end, sans réseau ; --direct lance un vrai classement.
 import assert from "node:assert/strict";
 import { weekEnd, instantParis, tranchesBera, risqueJour, exclusionAvalanche, noter, plusRecent, perime, classer, formatWeekEnd } from "../week-end.js";
+import { versBera, reunir } from "../voisins.js";
+import { parseCAAML } from "../eaws.js";
 
 assert.deepEqual(weekEnd("2026-12-24"), ["2026-12-26", "2026-12-27"]);
 assert.deepEqual(weekEnd("2026-12-26"), ["2026-12-26", "2026-12-27"]);
@@ -33,5 +35,23 @@ assert.equal(note({ risque: { niveau: 3 } }), 6);
 assert.ok(note({}) > 9);
 assert.ok(note({ meteo: { ...beau, vent_crete_kmh: 50 } }) < note({}));
 assert.ok(note({ meteo: { ...beau, precip_mm: 5 } }) < note({}));
+
+// Suisse et Aoste : CAAML ramené aux champs du BERA
+const caaml = (niveau, aspects, tendance) => versBera(parseCAAML({
+  publicationTime: "2026-12-24T16:00:00Z", validTime: { startTime: "2026-12-24T16:00:00Z", endTime: "2026-12-25T16:00:00Z" },
+  regions: [{ regionID: "IT-23-AO-14" }], dangerRatings: [{ mainValue: niveau, validTimePeriod: "all_day" }],
+  avalancheProblems: [{ problemType: "wind_slab", aspects, elevation: { lowerBound: "2200" } }, { problemType: "gliding_snow", aspects: N, elevation: { upperBound: "2400" } }],
+  tendency: tendance && [{ tendencyType: tendance, validTime: { startTime: "2026-12-25T16:00:00Z", endTime: "2026-12-26T16:00:00Z" } }],
+}, "aoste"));
+const v = caaml("moderate", ["N", "NE"], "increasing");
+assert.equal(v.validite, "2026-12-25T17:00:00");
+assert.deepEqual(v.orientations_critiques, ["N", "NE"]); // les glissements ne comptent pas
+assert.equal(v.risque.altitude_seuil, "2200");
+assert.deepEqual(risqueJour(v, "2026-12-25"), { niveau: 2 });
+assert.equal(risqueJour(v, "2026-12-26").niveau, 3); // tendance à la hausse
+assert.equal(risqueJour(caaml("moderate", ["N"], "decreasing"), "2026-12-26").niveau, 2); // jamais abaissé
+const u = reunir([v, caaml("considerable", ["W"])]);
+assert.equal(u.risque.maxi, 3);
+assert.deepEqual(u.orientations_critiques, ["N", "NE", "W"]);
 console.log("week-end : ok");
 if (process.argv.includes("--direct")) console.log(formatWeekEnd(await classer()));
