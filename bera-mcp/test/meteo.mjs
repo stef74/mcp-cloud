@@ -13,4 +13,5 @@ const simple = { massifs: ["Aravis", "Bauges", "Mont-Blanc"], points: [{ nom: "G
 await call(simple);
 await call(simple);
 await call({ massifs: ["Aravis", "Queyras", "Mercantour", "Haute-Bigorre"], jours: [jour(1), jour(4)], comparer: true });
+await call({ massifs: ["Aravis"], jours: [jour(1)], modeles: ["tous"] });
 await c.close();
