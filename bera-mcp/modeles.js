@@ -126,7 +126,7 @@ export function auxHeures(serie, dt, heures, cumul) {
 // --- Accès aux fichiers ---
 let enCours = 0;
 const file = [];
-export async function requete(url, options) {
+async function requete(url, options) {
   while (enCours >= 100) await new Promise((r) => file.push(r));
   enCours++;
   try {
@@ -147,7 +147,7 @@ export async function requete(url, options) {
 }
 
 // Lecture par plages ; l'etag garantit qu'un fichier remplacé en cours de route n'est pas lu à moitié
-export class Distant {
+class Distant {
   constructor(url) { this.url = url; }
   async count() {
     const r = await requete(this.url, { method: "HEAD" });
@@ -180,10 +180,10 @@ let lib;
 async function ouvrir(chemin, Source = Distant) {
   lib ??= import("@openmeteo/file-reader");
   const { OmFileReader, OmDataType } = await lib;
-  const r = await OmFileReader.create(new Source(new URL(chemin, BASE).href)); // « /data_run/… » : depuis la racine
+  const r = await OmFileReader.create(new Source(BASE + chemin));
   return { dims: r.getDimensions(), lire: (ranges) => r.read({ type: OmDataType.FloatArray, ranges: ranges.map(([start, end]) => ({ start, end })) }), enfant: (nom) => r.getChildByName(nom), fermer: () => r.dispose() };
 }
-export async function avecFichier(chemin, fn, Source) {
+async function avecFichier(chemin, fn, Source) {
   for (let i = 0; ; i++) {
     let f;
     try {
@@ -253,7 +253,7 @@ const RELIEF = { ecmwf_aifs025_single: "ecmwf_ifs025", ncep_aigfs025: "ncep_gfs0
 
 // Cellule retenue pour un point : { cell, alt } ou null hors du domaine
 const choix = new Map(), reliefs = new Map();
-export function cellule(jeu0, p) {
+function cellule(jeu0, p) {
   const jeu = RELIEF[jeu0] ?? jeu0;
   const k = [jeu, p.lat, p.lon, p.alt].join("_");
   if (!choix.has(k)) {
