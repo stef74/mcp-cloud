@@ -46,7 +46,7 @@ export function versBera(b) {
   const suite = b.tendances.find((t) => t.valeur != null && t.date > b.jour) || null;
   return {
     date_bulletin: local(b.date_bulletin),
-    validite: local(b.validite),
+    validite: local(new Date(b.validite).getTime() - 1000), // Aoste finit à minuit : le jour suivant n'est pas couvert
     risque: { maxi: b.risque.maxi, niveau1: b.risque.niveau1, altitude_seuil: b.risque.altitude_seuil || (alts.length ? String(Math.min(...alts)) : null) },
     risque_j2: null,
     tendance: suite && { jour: suite.date, hausse: suite.valeur === "1" },

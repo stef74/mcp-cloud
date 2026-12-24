@@ -44,7 +44,9 @@ const caaml = (niveau, aspects, tendance) => versBera(parseCAAML({
   tendency: tendance && [{ tendencyType: tendance, validTime: { startTime: "2026-12-25T16:00:00Z", endTime: "2026-12-26T16:00:00Z" } }],
 }, "aoste"));
 const v = caaml("moderate", ["N", "NE"], "increasing");
-assert.equal(v.validite, "2026-12-25T17:00:00");
+assert.equal(v.validite, "2026-12-25T16:59:59");
+const minuit = versBera({ ...parseCAAML({ publicationTime: "2026-12-24T16:00:00Z", validTime: { startTime: "2026-12-24T23:00:00Z", endTime: "2026-12-25T23:00:00Z" }, regions: [], dangerRatings: [{ mainValue: "moderate", validTimePeriod: "all_day" }] }, "aoste") });
+assert.equal(risqueJour(minuit, "2026-12-26").estime, true); // valable jusqu'à minuit : samedi n'est pas couvert
 assert.deepEqual(v.orientations_critiques, ["N", "NE"]); // les glissements ne comptent pas
 assert.equal(v.risque.altitude_seuil, "2200");
 assert.deepEqual(risqueJour(v, "2026-12-25"), { niveau: 2 });
